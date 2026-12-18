@@ -142,16 +142,21 @@ lbl store_threshold
 lbl loop_i
     # var_i += 0 if var_i == 72 else 1
     setlr_pc
-    xr0 = eval(adr(var_i) + dist.main), 0x0048
+    qr0 = eval(adr(var_i) + dist.main), 0x0048, eval(adr(add_i) - 0x2), hex 00 00
     r0 = [er0]
     r1=0,rt
     er0 - er2_eq,r0 = 1|r0 = 0,rt
-    er2 = er0,er0 = er2,pop er8,rt
-    adr(if_num_is_zero)
-    er0 += er2,rt                               # tương đương er0 += er0 hay er0*=2
-    xr12 = adr(table_jump), eval(adr(add_i) - 0x2)
-    BL [er12+=r0]     
+    er2 = eval(adr(print_result) - adr(add_i))
+    er0 *= r2,er2 = er0,er0 += er4,rt
+    er14 = er0, pop xr0
     var_c; var_d
+    sp = er14, pop er14
+    eval(adr(restore) - 0x2)
+
+lbl add_i
+    er4 = eval(adr(var_i) + dist.main)
+    [er4] += 1,rt
+    sp=er14, pop er14
 
 lbl print_result
     verify_gt
@@ -164,6 +169,7 @@ lbl print_result
     */
     setlr_pc
     clear()
+    er8 = adr(if_num_is_zero)
     [er8]+=er2, pop xr8
     hex 00 00 00 00
     xr0 = hex 11 11, adr(text_one)
@@ -186,16 +192,12 @@ lbl print_output
         xr0 = adr(addr_jump_to_main), eval(adr(start) - 12)
         [er0]=er2,rt
 
-lbl add_i
-    er4 = eval(adr(var_i) + dist.main)
-    [er4] += 1,rt
-
 lbl restore
     di,rt
     pop xr4, pop xr12
-    pr_org()
+    0xd730
     pr_length
-    pr_backup()
+    0xe9e0
     lbl addr_jump_to_main
         adr(main, -12)
     memcpy_auto_jump
@@ -241,10 +243,6 @@ lbl calc_sum_n
 lbl w_now
     hex 00 00 00 00
     # var_e
-
-lbl table_jump
-    hex 40 07
-    hex 34 7b
 
 lbl cursor
     eval(adr(picture) + dist.main)

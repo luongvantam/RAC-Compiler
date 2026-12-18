@@ -10,10 +10,18 @@
 
 ```
 <var/reg/gadget/label/...> as <new_name>
+@using <new_name> = <target>
 <new_name>
 
 @section.<old_name> [at ... backup ...] as <new_name>
 # if using sizeof(<new_name>) it will automatically map to sizeof(<old_name>)
+```
+
+# @using number base & bare number sequences
+
+```
+@using hex          # bare numbers on a line are parsed as hex bytes (e.g. `00 d4 05 00`, `1e, 00`)
+@using dec          # (default) bare number sequences are decimal (e.g. `10 20, 300`)
 ```
 
 # define gadget
@@ -68,6 +76,10 @@ var <var> = <value>
 reg <reg> = <value>
 <reg> = <value>
 <var> = <value>
+
+# Register sizes:
+# r<N>: 1 or 2 bytes (no auto-padding: `r0 = 0x01` emits 1 byte so the next line can supply `0x00`, or write `r0 = 0x0001`)
+# er<N>: 2 bytes | xr<N>: 4 bytes | qr<N>: 8 bytes | lr: 4 bytes
 ```
 
 # call variable
@@ -81,9 +93,10 @@ reg <reg> = <value>
 ```
 <int(hex) like 0x02>
 hex <int(hex)>
+bin <binary bits>       # e.g. `bin 1010_0101 0b00001111, 11110000` (big-endian bytes)
 
 "<string>"
-"<f-string (ex : "hello {name}")>"
+"<f-string (ex : "hello {name + 1}")>"
 '<token string>'
 
 [
@@ -147,6 +160,7 @@ adr(<label>)
 adr(<label>, <offset>)
 adr(<label>, <offset>, <base_addr>)
 adr(<label>)[<index>]   # get byte at index (0 = lower byte, 1 = upper byte)
+$<label>                # shorthand for adr(<label>), e.g. `$main`, `$loop + dist.main`, `$tbl[0]`
 adr($)      # current address of this line
 pr_org()    # origin address of the current section
 pr_org(<section>)
@@ -154,7 +168,7 @@ pr_backup() # backup address of the current section
 pr_backup(<section>)
 
 # jump to label
-goto <label>            # it's `er14 = adr(<label>, -2); sp = er14, pop er14`
+goto <label>            # it's `er14 = adr(<label>) - 0x02; sp = er14, pop er14`
 ```
 
 # call gadget
@@ -164,11 +178,12 @@ def <gadget> : <address>            # define a new gadget into command_dict
 call <address/function_name>        # like `call 0x17b34`
 ```
 
-# calculate
+# calculate (direct expressions — no eval() or calc() required)
 
 ```
-eval(<expression>)
-calc(<expression>)          # function like `eval`
+<expression>                # e.g. `a = 1 + 2`, `er14 = adr(ac) + 0x0e`, `$target + dist.main`
+eval(<expression>)          # legacy alias, identical to writing `<expression>` directly
+calc(<expression>)          # legacy alias, identical to writing `<expression>` directly
 ```
 
 # Comment
@@ -226,3 +241,18 @@ adr_of [<offset>][<base_addr>] <label>
 adr_arith <label1> <+/-> adr_arith <label2> <+/-> ...
 adr_arith [<offset1>] <label1> <+/-> adr_arith [<offset2>] <label2> <+/-> ...
 ```
+
+---
+
+# Custom Syntax Plugins & Safety Limits
+
+### Custom Syntax Plugin API
+- **Python** (`libcompiler/extensions.py`): `@syntax_rule("pattern {arg}")` or `register_syntax(keyword, parser_fn, mode="parser")`
+- **JavaScript** (`libcompiler_js/main.js`): `registerSyntax("pattern {arg}", handler)` or `mode: "parser"`
+
+### Interpreter Safety Limits (Python & JS)
+- `MAX_EXPAND_BYTES = 1000` for `fill()`, `align()`, `pad()`, `pad_abs()`, and `repeat` / `loop`
+- `MAX_OUTPUT_BYTES = 65536` per section
+- `MAX_STEPS = 50000` statements/iterations per section
+- `MAX_CALL_DEPTH = 64` for functions, macros, aliases, and variable evaluation
+- `MAX_SHIFT = 64` (`<<`) and `MAX_EXPONENT = 64` (`**`)

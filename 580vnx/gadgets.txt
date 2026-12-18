@@ -176,6 +176,35 @@
 13B68   er0+=er2,er8=[er0]
 14FCC   er0+=er6,er10=er0,rt
 
+# SP Pro gadgets
+09a66    sp+=4
+160c2    sp+=20
+162d4    sp+=10
+168f0    sp+=2
+# 1d3c8    sp+=4
+09932    sp+=6,pop qr8
+13184    sp+=50,pop qr8
+131f6    sp+=20,pop qr8
+13320    sp+=30,pop qr8
+15c76    sp+=30,pop er14
+1d3f2    sp+=2,r0=0
+1d798    sp+=20,pop xr12
+21634    sp+=10,pop er12
+21b9c    sp+=60,pop xr8  #big pdiddy
+284ac    sp+=4,pop xr8
+08f74    sp+=64,pop er6,pop qr8
+098ec    sp+=4,pop qr8,pop xr4
+13412    sp+=40,pop qr8,pop xr4
+138a6    sp+=60,pop qr8,pop xr4
+18266    sp+=50,pop qr8,pop xr4
+193a0    sp+=50,pop xr4,pop qr8
+202b0    sp+=120,pop qr8,pop xr4
+20660    sp+=2,pop xr4,pop qr8
+21b9a    sp+=120,pop xr8
+26b12    sp+=2,r0=1,pop er8
+2122a    sp+=32,r2=r0,pop xr8
+# 23d52    sp+=4,pop qr8,pop xr4
+
 # Some SUB gadgets:
 09e8a	er0 -= er2,rt
 29a40	er0 -= er12,pop er8,pop er12,rt

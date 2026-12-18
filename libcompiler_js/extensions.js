@@ -1,4 +1,98 @@
-import { report_error } from './utils.js';
+/**
+ * Syntax extension system for RAC Interpreter (JS).
+ *
+ * Supports both:
+ * 1. Legacy template-based extensions (`---syntax--- / ---output---`).
+ * 2. Modern JS Syntax Plugins (`registerSyntax`) operating on tokens or AST nodes.
+ */
+
+import { CustomSyntaxStmt } from './ast_nodes.js';
+
+export class SyntaxRegistry {
+    constructor() {
+        this.rules = [];
+    }
+
+    register(patternOrKeyword, handler, { priority = 0, mode = "pattern" } = {}) {
+        const entry = {
+            pattern: patternOrKeyword,
+            handler,
+            priority,
+            mode,
+        };
+        if (mode === "pattern") {
+            const parts = patternOrKeyword.trim().split(/(\{[a-zA-Z_]\w*\})/);
+            const regexParts = ["^"];
+            const fields = [];
+            for (const p of parts) {
+                if (p.startsWith("{") && p.endsWith("}")) {
+                    const name = p.slice(1, -1);
+                    fields.push(name);
+                    regexParts.push(`(?<${name}>.+?)`);
+                } else if (p) {
+                    let escaped = p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+                    escaped = escaped.replace(/\s+/g, "\\s+");
+                    regexParts.push(escaped);
+                }
+            }
+            regexParts.push("$");
+            entry.fields = fields;
+            entry.compiled = new RegExp(regexParts.join(""), "i");
+        } else {
+            entry.keyword = patternOrKeyword.toLowerCase();
+        }
+        this.rules.push(entry);
+        this.rules.sort((a, b) => (b.priority - a.priority) || (b.pattern.length - a.pattern.length));
+        return handler;
+    }
+
+    clear() {
+        this.rules = [];
+    }
+}
+
+export const defaultSyntaxRegistry = new SyntaxRegistry();
+
+export function registerSyntax(patternOrKeyword, handler, options = {}) {
+    const reg = options.registry || defaultSyntaxRegistry;
+    return reg.register(patternOrKeyword, handler, options);
+}
+
+export function matchCustomSyntax(stmtText, stmtTokens, parser, registry = null) {
+    const reg = registry || defaultSyntaxRegistry;
+    if (!reg.rules.length) return null;
+
+    const firstTok = stmtTokens.length ? stmtTokens[0] : null;
+    const firstIdent = firstTok && firstTok.type === "IDENT" ? String(firstTok.value).toLowerCase() : "";
+
+    for (const rule of reg.rules) {
+        if (rule.mode === "parser") {
+            if (firstIdent === rule.keyword) {
+                const node = rule.handler(parser, stmtTokens);
+                if (node) return node;
+            }
+        } else {
+            const m = rule.compiled.exec(stmtText.trim());
+            if (m) {
+                const captures = {};
+                if (m.groups) {
+                    for (const [k, v] of Object.entries(m.groups)) {
+                        captures[k] = v.trim();
+                    }
+                }
+                return new CustomSyntaxStmt(
+                    firstTok ? firstTok.line : 0,
+                    firstTok ? firstTok.col : 0,
+                    rule.handler,
+                    captures
+                );
+            }
+        }
+    }
+    return null;
+}
+
+// === Legacy `---syntax---` Extension Loader & Expander ===
 
 function parse_extensions(extensions_content) {
     if (!extensions_content) {
@@ -8,15 +102,16 @@ function parse_extensions(extensions_content) {
     let matches = [];
     let regex = /---syntax---\s*([\s\S]*?)\s*---output---\s*([\s\S]*?)\s*---(?:\n|$)/g;
     let match;
-    
+
     while ((match = regex.exec(extensions_content)) !== null) {
         let syntax = match[1].trim();
         let output = match[2].trim().split('\n').map(ln => ln.trim()).filter(ln => ln);
-        
-        let compiled_pattern_str = syntax.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&') // escape regex
-                                         .replace(/\\\{/g, '(?<')
-                                         .replace(/\\\}/g, '>.+?)');
-        
+
+        let compiled_pattern_str = syntax
+            .replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&')
+            .replace(/\\\{/g, '(?<')
+            .replace(/\\\}/g, '>.+?)');
+
         matches.push({
             syntax: syntax,
             output: output,
@@ -24,7 +119,7 @@ function parse_extensions(extensions_content) {
             search_pattern: new RegExp(compiled_pattern_str)
         });
     }
-    
+
     return matches.sort((a, b) => b.syntax.length - a.syntax.length);
 }
 
@@ -34,15 +129,15 @@ function expand_extensions_in_program(program_lines, extensions) {
         let raw_line = program_lines[idx];
         let line = raw_line.trim();
         if (!line) continue;
-        
+
         let matched_full = false;
         let indent = raw_line.substring(0, raw_line.length - raw_line.trimStart().length);
-        
+
         for (let ext of extensions) {
             let compiled = ext.compiled_pattern;
             let match = compiled.exec(line);
             let is_inline = false;
-            
+
             if (!match) {
                 let searchMatch = ext.search_pattern.exec(raw_line);
                 if (searchMatch) {
@@ -50,7 +145,7 @@ function expand_extensions_in_program(program_lines, extensions) {
                     is_inline = true;
                 }
             }
-            
+
             if (match) {
                 let env = {};
                 let original_env = {};
@@ -69,9 +164,7 @@ function expand_extensions_in_program(program_lines, extensions) {
                         }
                     }
                 }
-                
-                // Note: Logic execution is disabled because this is a browser version (safe_mode = true).
-                
+
                 let outputs = [];
                 for (let out of ext.output) {
                     let processed_out = out;
@@ -95,7 +188,7 @@ function expand_extensions_in_program(program_lines, extensions) {
                     }
                     outputs.push(processed_out);
                 }
-                
+
                 if (is_inline && outputs.length === 1) {
                     raw_line = raw_line.substring(0, match.index) + outputs[0] + raw_line.substring(match.index + match[0].length);
                     line = raw_line.trim();

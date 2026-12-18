@@ -1,9 +1,7 @@
 import sys
 import os
 import re
-import ast
-import operator
-from typing import Any, Dict, List, Optional, Union, Callable
+from typing import Any, Dict, List, Optional
 from libcompiler.i18n import t
 
 def get_os_info() -> str:
@@ -56,8 +54,15 @@ class Diagnostics:
 
     def report_error(self, e: Exception, input_file: Optional[str] = None, exec_info: Optional[Dict[str, Any]] = None, fatal: bool = True) -> None:
         """Reports a compilation error, optionally halting execution."""
-        info = exec_info or {}
+        info = dict(exec_info or {})
+        if hasattr(e, "line") and not info.get("num"):
+            info["num"] = getattr(e, "line")
+        if hasattr(e, "col") and not info.get("col"):
+            info["col"] = getattr(e, "col")
+        if hasattr(e, "source_line") and info.get("raw") is None and getattr(e, "source_line"):
+            info["raw"] = getattr(e, "source_line")
         line_num = info.get("num")
+        col_num = info.get("col")
         raw = info.get("raw")
         ctx = info.get("ctx", "")
         fname = os.path.basename(input_file) if input_file else "source".upper()
@@ -68,12 +73,17 @@ class Diagnostics:
         if raw is None:
             err_msg = f"\n{c.RED}{c.BOLD}error:{c.RESET} {c.BOLD}{str(e)}{c.RESET}\n\n"
         else:
-            caret = " " * (len(raw) - len(raw.lstrip())) + "^" * max(1, len(raw.strip()))
+            if isinstance(col_num, int) and col_num > 0:
+                caret = " " * (col_num - 1) + "^"
+                loc_str = f"{fname}:{line_num}:{col_num}"
+            else:
+                caret = " " * (len(raw) - len(raw.lstrip())) + "^" * max(1, len(raw.strip()))
+                loc_str = f"{fname}:{line_num}"
             pfx = " " * (len(str(line_num)) + 1)
             arw = " " * max(1, len(str(line_num)) - 2)
 
             err_msg += f"\n{c.RED}{c.BOLD}error:{c.RESET} {c.BOLD}{str(e)}{f' (inside {ctx})' if ctx else ''}{c.RESET}\n"
-            err_msg += f"{arw}{c.BLUE}-->{c.RESET} {fname}:{line_num}\n{pfx}{c.BLUE}|{c.RESET}\n"
+            err_msg += f"{arw}{c.BLUE}-->{c.RESET} {loc_str}\n{pfx}{c.BLUE}|{c.RESET}\n"
             err_msg += f"{c.BLUE}{line_num} |{c.RESET} {raw.rstrip()}\n{pfx}{c.BLUE}|{c.RESET} {c.RED}{caret}{c.RESET}\n\n"
 
         if fatal:
@@ -199,54 +209,3 @@ class AdrInt(int):
     def __rsub__(self, other: Any) -> Any:
         res = super().__rsub__(other)
         return AdrInt(res) if isinstance(res, int) and not isinstance(res, bool) else res
-
-_OPS: Dict[type, Callable] = {
-    ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
-    ast.Div: operator.truediv, ast.FloorDiv: operator.floordiv, ast.Mod: operator.mod,
-    ast.Pow: operator.pow, ast.LShift: operator.lshift, ast.RShift: operator.rshift,
-    ast.BitOr: operator.or_, ast.BitXor: operator.xor, ast.BitAnd: operator.and_,
-    ast.UAdd: operator.pos, ast.USub: operator.neg, ast.Invert: operator.invert
-}
-
-def safe_eval(expr_str: str, scope: Optional[Dict[str, Any]] = None) -> Any:
-    """Safely evaluates a Python expression using AST parsing."""
-    scope_dict = scope or {}
-    
-    def _eval(node: ast.AST) -> Any:
-        if isinstance(node, ast.Expression): 
-            return _eval(node.body)
-        elif isinstance(node, ast.Constant): 
-            return node.value
-        elif isinstance(node, ast.Name): 
-            return scope_dict.get(node.id, 0)
-        elif isinstance(node, ast.BinOp):
-            if isinstance(node.op, ast.Pow) and (right := _eval(node.right)) > 1000:
-                raise CompilerError(t("err_exponent_too_large_memory_9c48"))
-            return _OPS[type(node.op)](_eval(node.left), _eval(node.right))
-        elif isinstance(node, ast.UnaryOp): 
-            return _OPS[type(node.op)](_eval(node.operand))
-        elif isinstance(node, (ast.List, ast.Tuple)): 
-            return [_eval(x) for x in node.elts]
-        elif isinstance(node, ast.Subscript):
-            val = _eval(node.value)
-            slice_val = _eval(node.slice)
-            return val[slice_val]
-        elif isinstance(node, ast.Call):
-            func = _eval(node.func)
-            if not callable(func): 
-                raise CompilerError(t("err_not_callable_var0_9525", var0=func))
-            args = [_eval(a) for a in node.args]
-            kwargs = {k.arg: _eval(k.value) for k in node.keywords if k.arg is not None}
-            return func(*args, **kwargs)
-        elif isinstance(node, ast.Attribute):
-            obj = _eval(node.value)
-            if callable(obj): 
-                return obj(node.attr)
-            raise CompilerError(t("err_unsupported_attribute_access_var0_c87f", var0=node.attr))
-        
-        raise CompilerError(t("err_unsupported_syntax_var0_ce11", var0=type(node).__name__))
-    
-    try: 
-        return _eval(ast.parse(expr_str.strip(), mode='eval'))
-    except Exception as e: 
-        raise CompilerError(t("err_eval_error_var0_var1_d3b7", var0=expr_str, var1=e))

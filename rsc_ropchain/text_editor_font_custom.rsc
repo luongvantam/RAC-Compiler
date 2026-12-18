@@ -20,7 +20,7 @@ lbl get_key
     ea_switchcase
     er0 = er8
     er6 = [ea+]
-    hex 75 1f 02 00
+    sp = er6, pop er8
 
     eval(adr(position) + dist.main)
 lbl delete
@@ -79,8 +79,8 @@ lbl get_font
     r2 = r0, pop er0
     hex 07 00
     er0 *= r2,er2 = er0,er0 += er4,rt
-    er2 = er0,er0 += er4,rt
-    er8 = adr(addr_bitmap)
+    er2 = er0,er0 = er2,pop er8,rt
+    adr(addr_bitmap)
     [er8]+=er2, pop xr8
     eval(adr(position) + dist.main)
     lbl jump_to_clear
@@ -107,15 +107,14 @@ lbl render
         hex 01 01
     hex 00 00
     render_bitmap
-    pop er0, pop er8
+    pop er4,pop er2,pop er8,er0=er2,rt
     lbl addr_bitmap
         eval(adr(font) + dist.main)
+    lbl update_pos
+        hex 08 00
     eval(adr(position) + dist.main)
 
 lbl continue
-    pop er2
-    lbl update_pos
-        hex 08 00
     [er8]+=er2, pop xr8
     lbl jump_to_render_ok
         buffer_clear

@@ -1,7 +1,7 @@
 from libcompiler.i18n import t
 import sys, os, argparse, json, io, contextlib
 from libcompiler import engine
-from libcompiler import loader, handlers, utils
+from libcompiler import loader, utils
 from libcompiler.extensions import expand_extensions_in_program, load_extensions
 from libcompiler.loader import get_disassembly, get_commands
 
@@ -57,7 +57,7 @@ def main():
     
     loader.char_to_hex.update(config.get("char_to_hex", {}))
     loader.token_to_hex.update(config.get("token_to_hex", {}))
-    handlers.sorted_tokens = sorted(loader.token_to_hex.keys(), key=len, reverse=True)
+    loader.sorted_tokens = sorted(loader.token_to_hex.keys(), key=len, reverse=True)
 
     try:
         get_disassembly(os.path.join(args.model, config["disassembly_file"]))

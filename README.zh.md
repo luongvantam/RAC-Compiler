@@ -2,8 +2,6 @@
 
 _阅读其他语言版本: [English](README.md), [Tiếng Việt](README.vi.md)._
 
-_Go to [RAC++ Compiler](https://github.com/luongvantam/RACPP-Compiler)_
-
 ---
 
 ## 中文指南

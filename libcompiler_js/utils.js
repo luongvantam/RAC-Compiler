@@ -13,8 +13,12 @@ class Diagnostics {
     }
 
     report_error(e, input_file = null, exec_info = null, fatal = true) {
-        let info = exec_info || {};
+        let info = { ...(exec_info || {}) };
+        if (e && e.line && !info.num) info.num = e.line;
+        if (e && e.col && !info.col) info.col = e.col;
+        if (e && e.source_line && info.raw == null) info.raw = e.source_line;
         let line_num = info.num;
+        let col_num = info.col;
         let raw = info.raw;
         let ctx = info.ctx || "";
         let fname = input_file ? input_file.split('/').pop().split('\\').pop() : "SOURCE";
@@ -24,13 +28,20 @@ class Diagnostics {
         if (raw == null) {
             err_msg = `error: ${e.message}\n`;
         } else {
-            let leftPadLength = raw.length - raw.trimStart().length;
-            let caret = " ".repeat(leftPadLength) + "^".repeat(Math.max(1, raw.trim().length));
+            let caret, locStr;
+            if (typeof col_num === 'number' && col_num > 0) {
+                caret = " ".repeat(col_num - 1) + "^";
+                locStr = `${fname}:${line_num}:${col_num}`;
+            } else {
+                let leftPadLength = raw.length - raw.trimStart().length;
+                caret = " ".repeat(leftPadLength) + "^".repeat(Math.max(1, raw.trim().length));
+                locStr = `${fname}:${line_num}`;
+            }
             let pfx = " ".repeat(String(line_num).length + 1);
             let arw = " ".repeat(Math.max(1, String(line_num).length - 2));
 
             err_msg += `error: ${e.message}${ctx ? ` (inside ${ctx})` : ''}\n`;
-            err_msg += `${arw}--> ${fname}:${line_num}\n${pfx}|\n`;
+            err_msg += `${arw}--> ${locStr}\n${pfx}|\n`;
             err_msg += `${line_num} | ${raw.trimEnd()}\n${pfx}| ${caret}\n`;
         }
 
@@ -118,10 +129,6 @@ function canonicalize(st) {
     return parts.join('');
 }
 
-export function createAdrInt(val) {
-    return Number(val);
-}
-
 function del_inline_comment(line) {
     let in_quote = null;
     let escaped = false;
@@ -146,219 +153,27 @@ function del_inline_comment(line) {
     return line;
 }
 
-// Tokenizer for safe_eval
-function tokenize(expr) {
-    let tokens = [];
-    let i = 0;
-    while (i < expr.length) {
-        let char = expr[i];
-        if (/\s/.test(char)) {
-            i++;
-            continue;
-        }
-        if (/[a-zA-Z_]/.test(char)) {
-            let id = "";
-            while (i < expr.length && /[a-zA-Z0-9_]/.test(expr[i])) {
-                id += expr[i];
-                i++;
+function getCloseMatches(word, possibilities, n = 1, cutoff = 0.6) {
+    function similarity(a, b) {
+        if (a === b) return 1;
+        if (!a.length || !b.length) return 0;
+        const dp = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
+        let matches = 0;
+        // LCS-based ratio approximation
+        for (let i = 1; i <= a.length; i++) {
+            for (let j = 1; j <= b.length; j++) {
+                dp[i][j] = a[i - 1] === b[j - 1] ? dp[i - 1][j - 1] + 1 : Math.max(dp[i - 1][j], dp[i][j - 1]);
             }
-            tokens.push({ type: 'ID', value: id });
-            continue;
         }
-        if (/[0-9]/.test(char) || (char === '.' && i + 1 < expr.length && /[0-9]/.test(expr[i+1]))) {
-            let num = "";
-            let isHex = false;
-            if (char === '0' && (expr[i+1] === 'x' || expr[i+1] === 'X')) {
-                isHex = true;
-                num = "0x";
-                i += 2;
-                while (i < expr.length && /[0-9a-fA-F]/.test(expr[i])) {
-                    num += expr[i];
-                    i++;
-                }
-            } else {
-                while (i < expr.length && /[0-9.]/.test(expr[i])) {
-                    num += expr[i];
-                    i++;
-                }
-            }
-            tokens.push({ type: 'NUM', value: isHex ? parseInt(num, 16) : parseFloat(num) });
-            continue;
-        }
-        if (char === '"' || char === "'") {
-            let quote = char;
-            let str = "";
-            i++;
-            while (i < expr.length && expr[i] !== quote) {
-                str += expr[i];
-                i++;
-            }
-            i++; // skip closing quote
-            tokens.push({ type: 'STR', value: str });
-            continue;
-        }
-        // Multi-char operators
-        let op2 = expr.substring(i, i + 2);
-        if (op2 === '//' || op2 === '**' || op2 === '<<' || op2 === '>>' || op2 === '==') {
-            tokens.push({ type: 'OP', value: op2 });
-            i += 2;
-            continue;
-        }
-        if (/[+\-*/%^&|~()<>[\],]/.test(char)) {
-            tokens.push({ type: 'OP', value: char });
-            i++;
-            continue;
-        }
-        throw new CompilerError(`Unknown token: ${char}`);
+        matches = dp[a.length][b.length];
+        return (2 * matches) / (a.length + b.length);
     }
-    return tokens;
-}
-
-// Pratt Parser for safe_eval
-function parseAndEval(tokens, scope) {
-    let pos = 0;
-
-    function peek() {
-        return pos < tokens.length ? tokens[pos] : null;
-    }
-
-    function consume(type, value = null) {
-        let t = peek();
-        if (t && t.type === type && (value === null || t.value === value)) {
-            pos++;
-            return t;
-        }
-        return null;
-    }
-
-    function expect(type, value = null) {
-        let t = consume(type, value);
-        if (!t) {
-            throw new CompilerError(`Expected ${value || type}`);
-        }
-        return t;
-    }
-
-    function parsePrimary() {
-        let t = peek();
-        if (!t) throw new CompilerError("Unexpected end of expression");
-
-        if (t.type === 'NUM' || t.type === 'STR') {
-            consume(t.type);
-            return t.value;
-        }
-        if (t.type === 'ID') {
-            consume('ID');
-            // Function call
-            if (consume('OP', '(')) {
-                let args = [];
-                if (!consume('OP', ')')) {
-                    while (true) {
-                        args.push(parseExpression(0));
-                        if (consume('OP', ',')) continue;
-                        if (consume('OP', ')')) break;
-                        throw new CompilerError("Expected ',' or ')' in function call");
-                    }
-                }
-                let func = scope[t.value];
-                if (typeof func !== 'function') {
-                    throw new CompilerError(`Not callable: ${t.value}`);
-                }
-                return func(...args);
-            }
-            // Variable access
-            return scope[t.value] !== undefined ? scope[t.value] : 0;
-        }
-        if (consume('OP', '(')) {
-            let expr = parseExpression(0);
-            expect('OP', ')');
-            return expr;
-        }
-        if (consume('OP', '[')) {
-            let elements = [];
-            if (!consume('OP', ']')) {
-                while (true) {
-                    elements.push(parseExpression(0));
-                    if (consume('OP', ',')) continue;
-                    if (consume('OP', ']')) break;
-                    throw new CompilerError("Expected ',' or ']' in array literal");
-                }
-            }
-            return elements;
-        }
-        if (consume('OP', '-')) return -parsePrimary();
-        if (consume('OP', '+')) return parsePrimary();
-        if (consume('OP', '~')) return ~parsePrimary();
-
-        throw new CompilerError(`Unexpected token: ${t.value}`);
-    }
-
-    const precedence = {
-        '|': 1,
-        '^': 2,
-        '&': 3,
-        '<<': 4, '>>': 4,
-        '+': 5, '-': 5,
-        '*': 6, '/': 6, '//': 6, '%': 6,
-        '**': 7
-    };
-
-    function parseExpression(minPrec) {
-        let left = parsePrimary();
-
-        while (true) {
-            let t = peek();
-            if (t && t.type === 'OP' && t.value === '[') {
-                consume('OP', '[');
-                let idx = parseExpression(0);
-                expect('OP', ']');
-                if (left !== null && left !== undefined && left[idx] !== undefined) {
-                    left = left[idx];
-                } else if (typeof left === 'number') {
-                    left = (left >> (idx * 8)) & 0xFF;
-                } else {
-                    left = 0;
-                }
-                continue;
-            }
-
-            if (!t || t.type !== 'OP' || !(t.value in precedence) || precedence[t.value] < minPrec) {
-                break;
-            }
-            let op = consume('OP').value;
-            let prec = precedence[op];
-            let right = parseExpression(op === '**' ? prec : prec + 1); // Right-associative for **
-
-            if (op === '+') left = left + right;
-            else if (op === '-') left = left - right;
-            else if (op === '*') left = left * right;
-            else if (op === '/') left = left / right;
-            else if (op === '//') left = Math.floor(left / right);
-            else if (op === '%') left = left % right;
-            else if (op === '**') left = Math.pow(left, right);
-            else if (op === '<<') left = left << right;
-            else if (op === '>>') left = left >> right;
-            else if (op === '|') left = left | right;
-            else if (op === '^') left = left ^ right;
-            else if (op === '&') left = left & right;
-        }
-        return left;
-    }
-
-    let result = parseExpression(0);
-    if (pos < tokens.length) {
-        throw new CompilerError(`Unexpected token after expression: ${tokens[pos].value}`);
-    }
-    return result;
-}
-
-function safe_eval(expr_str, scope = {}) {
-    try {
-        let tokens = tokenize(expr_str);
-        return parseAndEval(tokens, scope);
-    } catch (e) {
-        throw new CompilerError(`Eval error: ${expr_str} - ${e.message}`);
-    }
+    return possibilities
+        .map(p => ({ p, score: similarity(word, p) }))
+        .filter(x => x.score >= cutoff)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, n)
+        .map(x => x.p);
 }
 
 export {
@@ -369,8 +184,9 @@ export {
     get_notes,
     setKeywords,
     check_keyword,
+    _SUGGESTION_KEYWORDS,
+    getCloseMatches,
     canonicalize,
     del_inline_comment,
-    safe_eval,
     _default_diagnostics
 };
