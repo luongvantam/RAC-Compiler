@@ -50,7 +50,7 @@ count                  # 调用/求值 count
     - `str <var> "<var_string>"` (声明字符串变量)
     - `str <var>` (调用字符串变量的值)
   - 数组 / 列表:
-    - `[<item>; <item>; ...]` (内联)
+    - `[<item>; <item>; ...]` (内联 — 使用 `;`，不使用 `,`)
     - 多行块:
       ```
       [
@@ -84,7 +84,7 @@ var delta = dist.launcher
 
 ## 4. 别名 (Aliases)
 * **语法:**
-  - `<var/reg/gadget/label/...> as <new_name>`
+  - `<var/reg/gadget/label/...> as <new_name>` (仅在行内没有顶层 `=` 赋值时生效)
   - `@using <new_name> = <target>`
   - `@section.<old_name> [at <addr_org> backup <addr_backup>] as <new_name>`
   - `@set.<old_name> [at <addr_org> backup <addr_backup>] as <new_name>`
@@ -243,14 +243,29 @@ r1 = 0x5
   - `calc(<expression>)` (旧版别名，与直接编写 `<expression>` 完全相同)
   - `adr_arith <label1> <+/-> adr_arith <label2> ...`
   - `adr_arith [<offset1>] <label1> <+/-> adr_arith [<offset2>] <label2> ...`
+  - **加减字节宽度规则**（未赋值给寄存器时）:
+    - `+`: 最小字节数 = `max(bytes(a), bytes(b))`（如 `0x01 + 0x0002` → `03 00`，`0x01 + 0x00000002` → `03 00 00 00`）。
+    - `-`: 最小字节数 = `min(bytes(a), bytes(b))`（如 `0x0005 - 0x01` → `04`，`0x00000005 - 0x01` → `04`）。
+    - 若实际结果超出最小宽度，会自动扩展以避免截断（如 `0x0200 - 0x01` → `ff 01`，`adr(target) - 0x02` → `2e d7`）。
+  - **索引与切片 (Indexing & Slicing):**
+    - 支持 `[index]` 和 `[start:end]` / `[start:end:step]`（含 `[:end]`、`[start:]`、`[:]`、负索引和负步长）。
+    - 适用于 `adr(...)[...]`、`eval(...)[...]` / `calc(...)[...]`、`(...)[...]`、变量（`int`、`adr`、字符串 `"..."`、`[1; 2; 3]` 列表）、带 `return` 的函数以及无 `return` 的字节输出函数（包含 deferred 表达式）。
 
 ```
 var x = 0x1 + 0x2 * 0x3                   # 求值为 0x7
 er14 = $target + dist.main
 eval(0x1 + 0x2 * 0x3)                     # 旧版别名 -> 0x7
+eval(a) + (b)                             # 普通组合表达式
 calc(adr(label1) - adr(label2))
 adr_arith start - adr_arith end
 adr_arith [+4] start - adr_arith [-2] end
+
+0x01 + 0x0002                             # -> 03 00 (2 bytes)
+0x0005 - 0x01                             # -> 04 (1 byte)
+(0x123456)[0:2]                           # -> 56 34
+eval(adr(zero, 0x1234))[0]                # -> 34
+var s = "hello" ; s[0:3]                  # -> "hel"
+var arr = [1; 2; 3] ; arr[1]              # -> 02
 ```
 
 ## 14. 编译时循环与填充

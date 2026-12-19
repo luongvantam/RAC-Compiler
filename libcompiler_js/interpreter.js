@@ -612,12 +612,36 @@ export class Interpreter {
         }
 
         if (
-            expr instanceof ast.SubscriptExpr &&
+            (expr instanceof ast.SubscriptExpr || expr instanceof ast.SliceExpr) &&
             expr.value instanceof ast.CallExpr &&
             expr.value.func instanceof ast.Ident &&
-            expr.value.func.name === "adr"
+            expr.value.func.name in this.ctx.defined_functions &&
+            this.ctx.defined_functions[expr.value.func.name].returnExpr === null
         ) {
-            this._deferExpr(expr, 1);
+            if (expr instanceof ast.SliceExpr) this._execSliceFuncStmt(expr, targetRegBytes);
+            else this._execSubscriptFuncStmt(expr, targetRegBytes);
+            return;
+        }
+
+        if (
+            expr instanceof ast.SubscriptExpr &&
+            (
+                this._dependsOnAddresses(expr) ||
+                (
+                    expr.value instanceof ast.CallExpr &&
+                    expr.value.func instanceof ast.Ident &&
+                    expr.value.func.name === "adr"
+                )
+            )
+        ) {
+            const maxBytes = targetRegBytes !== null ? targetRegBytes : 1;
+            this._deferExpr(expr, maxBytes);
+            return;
+        }
+
+        if (expr instanceof ast.SliceExpr && this._dependsOnAddresses(expr)) {
+            const maxBytes = targetRegBytes !== null ? targetRegBytes : this._estimateSliceBytes(expr);
+            this._deferExpr(expr, maxBytes);
             return;
         }
 
@@ -627,18 +651,71 @@ export class Interpreter {
             return;
         }
 
-        if (expr instanceof ast.SubscriptExpr && expr.value instanceof ast.Ident && this._hasVar(expr.value.name)) {
+        if ((expr instanceof ast.SubscriptExpr || expr instanceof ast.SliceExpr) && expr.value instanceof ast.Ident && this._hasVar(expr.value.name)) {
             const rawVal = this._lookupVar(expr.value.name);
-            if (typeof rawVal === "string" && (rawVal.includes(";") || rawVal.startsWith('"'))) {
-                const idx = Math.trunc(this.evalExpr(expr.index));
-                if (rawVal.startsWith('"') && rawVal.endsWith('"')) {
-                    const inner = rawVal.slice(1, -1);
-                    if (idx >= 0 && idx < inner.length) this._appendChars(inner[idx]);
+            if (Array.isArray(rawVal) && rawVal.length && rawVal.every(x => x instanceof ast.ASTNode)) {
+                if (expr instanceof ast.SliceExpr) {
+                    const s = expr.start !== null ? Math.trunc(this.evalExpr(expr.start)) : null;
+                    const e = expr.end !== null ? Math.trunc(this.evalExpr(expr.end)) : null;
+                    const st = expr.step !== null ? Math.trunc(this.evalExpr(expr.step)) : null;
+                    for (const i of _pySliceIndices(s, e, st, rawVal.length)) {
+                        this.execStmt(rawVal[i]);
+                    }
                     return;
                 }
-                const items = rawVal.split(";").map(x => x.trim()).filter(Boolean);
-                if (idx >= 0 && idx < items.length) this._execInlineSource(items[idx], node.line);
-                return;
+                const idx = Math.trunc(this.evalExpr(expr.index));
+                const rIdx = idx < 0 ? rawVal.length + idx : idx;
+                if (rIdx >= 0 && rIdx < rawVal.length) {
+                    this.execStmt(rawVal[rIdx]);
+                    return;
+                }
+                throw new utils.CompilerError(`Index ${idx} out of range for list '${expr.value.name}' (length ${rawVal.length})`);
+            }
+            if (typeof rawVal === "string") {
+                if (expr instanceof ast.SliceExpr) {
+                    const s = expr.start !== null ? Math.trunc(this.evalExpr(expr.start)) : null;
+                    const e = expr.end !== null ? Math.trunc(this.evalExpr(expr.end)) : null;
+                    const st = expr.step !== null ? Math.trunc(this.evalExpr(expr.step)) : null;
+                    if (rawVal.includes(";")) {
+                        const items = rawVal.split(";").map(x => x.trim()).filter(Boolean);
+                        for (const idx of _pySliceIndices(s, e, st, items.length)) {
+                            this._execInlineSource(items[idx], node.line);
+                        }
+                        return;
+                    }
+                    if (rawVal.startsWith('"') && rawVal.endsWith('"')) {
+                        const inner = rawVal.slice(1, -1);
+                        for (const idx of _pySliceIndices(s, e, st, inner.length)) {
+                            this._appendChars(inner[idx]);
+                        }
+                        return;
+                    }
+                    if (!/^[+-]?(?:0[xX][0-9a-fA-F]+|0[bB][01]+|0[oO][0-7]+|\d+)$/.test(rawVal.trim())) {
+                        for (const idx of _pySliceIndices(s, e, st, rawVal.length)) {
+                            this._appendChars(rawVal[idx]);
+                        }
+                        return;
+                    }
+                } else {
+                    const idx = Math.trunc(this.evalExpr(expr.index));
+                    if (rawVal.includes(";")) {
+                        const items = rawVal.split(";").map(x => x.trim()).filter(Boolean);
+                        if (idx >= 0 && idx < items.length) this._execInlineSource(items[idx], node.line);
+                        return;
+                    }
+                    if (rawVal.startsWith('"') && rawVal.endsWith('"')) {
+                        const inner = rawVal.slice(1, -1);
+                        if (idx >= 0 && idx < inner.length) this._appendChars(inner[idx]);
+                        return;
+                    }
+                    if (!/^[+-]?(?:0[xX][0-9a-fA-F]+|0[bB][01]+|0[oO][0-7]+|\d+)$/.test(rawVal.trim())) {
+                        if (idx >= 0 && idx < rawVal.length) {
+                            this._appendChars(rawVal[idx]);
+                            return;
+                        }
+                        throw new utils.CompilerError(`Index ${idx} out of range for string '${expr.value.name}' (length ${rawVal.length})`);
+                    }
+                }
             }
         }
 
@@ -654,7 +731,25 @@ export class Interpreter {
                 else throw new utils.CompilerError(`Unsupported eval type: ${typeof item}`);
             }
         } else if (typeof val === "number") {
-            this._emitIntHex(val, targetRegBytes || 1);
+            let minB = targetRegBytes;
+            if (minB === null) {
+                let inner = expr;
+                while (
+                    inner instanceof ast.CallExpr &&
+                    inner.func instanceof ast.Ident &&
+                    (inner.func.name === "eval" || inner.func.name === "calc") &&
+                    inner.args.length === 1
+                ) {
+                    inner = inner.args[0];
+                }
+                if (inner instanceof ast.BinaryOp && (inner.op === "+" || inner.op === "-")) {
+                    const opW = this._exprByteWidth(inner);
+                    minB = opW !== null ? opW : 1;
+                } else {
+                    minB = 1;
+                }
+            }
+            this._emitIntHex(val, minB);
         } else if (typeof val === "string") {
             this._appendChars(val);
         } else {
@@ -701,6 +796,86 @@ export class Interpreter {
         } finally {
             this._depth--;
         }
+    }
+
+    _execSliceFuncStmt(expr, targetRegBytes = null) {
+        const call = expr.value;
+        const fname = call.func.name;
+        const s = expr.start !== null ? Math.trunc(this.evalExpr(expr.start)) : null;
+        const e = expr.end !== null ? Math.trunc(this.evalExpr(expr.end)) : null;
+        const st = expr.step !== null ? Math.trunc(this.evalExpr(expr.step)) : null;
+        const startLen = this.ctx.result.length;
+        const defStart = this.ctx.deferred_evals.length;
+        this._invokeUserFunc(fname, call.args, call.rawArgs || [], call.line, null);
+        const capturedBytes = this.ctx.result.slice(startLen);
+        const capturedDeferred = this.ctx.deferred_evals.slice(defStart);
+        this.ctx.result.length = startLen;
+        this.ctx.deferred_evals.length = defStart;
+        for (const idx of _pySliceIndices(s, e, st, capturedBytes.length)) {
+            const target = startLen + idx;
+            let matched = false;
+            for (const [dPos, dExpr, dExecInfo, dMaxBytes, dScopes = []] of capturedDeferred) {
+                if (dPos <= target && target < dPos + dMaxBytes) {
+                    const byteOff = target - dPos;
+                    let outExpr = dExpr;
+                    if (dMaxBytes > 1 || byteOff !== 0) {
+                        outExpr = new ast.SubscriptExpr(
+                            expr.line,
+                            expr.col,
+                            dExpr,
+                            new ast.NumberLit(expr.line, expr.col, byteOff, String(byteOff))
+                        );
+                    }
+                    const savedExec = this.ctx.current_exec_info;
+                    this.ctx.current_exec_info = dExecInfo;
+                    this.ctx.deferred_evals.push([this.ctx.result.length, outExpr, dExecInfo, 1, dScopes]);
+                    this.ctx.result.push(0);
+                    this.ctx.current_exec_info = savedExec;
+                    matched = true;
+                    break;
+                }
+            }
+            if (!matched) this._emitIntHex(capturedBytes[idx], 1);
+        }
+    }
+
+    _execSubscriptFuncStmt(expr, targetRegBytes = null) {
+        const call = expr.value;
+        const fname = call.func.name;
+        const idx = Math.trunc(this.evalExpr(expr.index));
+        const startLen = this.ctx.result.length;
+        const defStart = this.ctx.deferred_evals.length;
+        this._invokeUserFunc(fname, call.args, call.rawArgs || [], call.line, null);
+        const capturedBytes = this.ctx.result.slice(startLen);
+        const capturedDeferred = this.ctx.deferred_evals.slice(defStart);
+        this.ctx.result.length = startLen;
+        this.ctx.deferred_evals.length = defStart;
+        if (idx < 0 || idx >= capturedBytes.length) {
+            throw new utils.CompilerError(`Index ${idx} out of range for output of '${fname}' (length ${capturedBytes.length})`);
+        }
+        const target = startLen + idx;
+        for (const [dPos, dExpr, dExecInfo, dMaxBytes, dScopes = []] of capturedDeferred) {
+            if (dPos <= target && target < dPos + dMaxBytes) {
+                const byteOff = target - dPos;
+                let outExpr = dExpr;
+                if (dMaxBytes > 1 || byteOff !== 0) {
+                    outExpr = new ast.SubscriptExpr(
+                        expr.line,
+                        expr.col,
+                        dExpr,
+                        new ast.NumberLit(expr.line, expr.col, byteOff, String(byteOff))
+                    );
+                }
+                const emitBytes = targetRegBytes !== null ? targetRegBytes : 1;
+                const savedExec = this.ctx.current_exec_info;
+                this.ctx.current_exec_info = dExecInfo;
+                this.ctx.deferred_evals.push([this.ctx.result.length, outExpr, dExecInfo, emitBytes, dScopes]);
+                for (let i = 0; i < emitBytes; i++) this.ctx.result.push(0);
+                this.ctx.current_exec_info = savedExec;
+                return;
+            }
+        }
+        this._emitIntHex(capturedBytes[idx], targetRegBytes || 1);
     }
 
     _invokeUserFunc(fname, argNodes, rawArgs, lineNum, targetRegBytes = null) {
@@ -853,17 +1028,79 @@ export class Interpreter {
         if (node instanceof ast.BinaryOp) return this._dependsOnAddresses(node.left) || this._dependsOnAddresses(node.right);
         if (node instanceof ast.UnaryOp) return this._dependsOnAddresses(node.operand);
         if (node instanceof ast.SubscriptExpr) return this._dependsOnAddresses(node.value) || this._dependsOnAddresses(node.index);
+        if (node instanceof ast.SliceExpr) {
+            return (
+                this._dependsOnAddresses(node.value) ||
+                (node.start !== null && this._dependsOnAddresses(node.start)) ||
+                (node.end !== null && this._dependsOnAddresses(node.end)) ||
+                (node.step !== null && this._dependsOnAddresses(node.step))
+            );
+        }
         if (node instanceof ast.ListLit) return node.elements.some(e => this._dependsOnAddresses(e));
         return false;
     }
 
+    _estimateSliceBytes(expr) {
+        try {
+            const s = expr.start !== null ? Math.trunc(this.evalExpr(expr.start)) : 0;
+            const e = expr.end !== null ? Math.trunc(this.evalExpr(expr.end)) : null;
+            const st = expr.step !== null ? Math.trunc(this.evalExpr(expr.step)) : 1;
+            if (e !== null && st !== 0) {
+                if (st > 0 && s >= 0 && e >= 0) return Math.max(0, Math.ceil((e - s) / st));
+                if (st < 0 && s >= 0 && e >= 0) return Math.max(0, Math.ceil((s - e) / (-st)));
+                return _pySliceIndices(s, e, st, Math.max(s, e) + 1).length;
+            }
+        } catch (_) {}
+        return this._estimateExprBytes(expr.value);
+    }
+
+    _exprByteWidth(node) {
+        if (node instanceof ast.NumberLit) {
+            if (node.byteWidth !== null && node.byteWidth !== undefined) return node.byteWidth;
+            return minByteWidth(node.value);
+        }
+        if (node instanceof ast.UnaryOp) return this._exprByteWidth(node.operand);
+        if (node instanceof ast.BinaryOp) {
+            const lw = this._exprByteWidth(node.left);
+            const rw = this._exprByteWidth(node.right);
+            if (lw !== null && rw !== null) {
+                if (node.op === "+") return Math.max(lw, rw);
+                if (node.op === "-") return Math.min(lw, rw);
+                return Math.max(lw, rw);
+            }
+            return lw !== null ? lw : rw;
+        }
+        if (node instanceof ast.CallExpr && node.func instanceof ast.Ident) {
+            const fn = node.func.name;
+            if ((fn === "eval" || fn === "calc") && node.args.length === 1) {
+                return this._exprByteWidth(node.args[0]);
+            }
+            if (["adr", "sizeof", "dist", "homeof", "pr_org", "pr_backup"].includes(fn)) return 2;
+            return null;
+        }
+        if (node instanceof ast.SubscriptExpr) return 1;
+        if (node instanceof ast.Ident) {
+            if (this._hasVar(node.name)) {
+                const v = this._lookupVar(node.name);
+                if (v instanceof ast.ASTNode) return this._exprByteWidth(v);
+                if (typeof v === "number") return minByteWidth(v);
+            }
+            if (node.name in this.ctx.labels || node.name in this.ctx.global_labels || node.name === "$") return 2;
+        }
+        return null;
+    }
+
     _estimateExprBytes(expr) {
+        const opW = expr instanceof ast.BinaryOp && (expr.op === "+" || expr.op === "-") ? this._exprByteWidth(expr) : null;
         try {
             const valEst = this.evalExpr(expr, { pass1Estimate: true });
             if (typeof valEst === "number") {
-                return Math.max(2, minByteWidth(valEst));
+                const nBytes = minByteWidth(valEst);
+                if (opW !== null) return Math.max(opW, nBytes);
+                return Math.max(2, nBytes);
             }
         } catch (_) {}
+        if (opW !== null) return opW;
         return Math.max(2, this._maxHexLitBytes(expr));
     }
 
@@ -876,7 +1113,8 @@ export class Interpreter {
     }
 
     _deferExpr(expr, maxBytes = 2) {
-        this.ctx.deferred_evals.push([this.ctx.result.length, expr, this.ctx.current_exec_info, maxBytes]);
+        const scopesSnap = this.localScopes.length ? this.localScopes.map(s => ({ ...s })) : [];
+        this.ctx.deferred_evals.push([this.ctx.result.length, expr, this.ctx.current_exec_info, maxBytes, scopesSnap]);
         for (let i = 0; i < maxBytes; i++) this.ctx.result.push(0);
     }
 
@@ -931,6 +1169,33 @@ export class Interpreter {
                 return Number((BigInt(Math.trunc(val)) >> BigInt(idx * 8)) & 0xFFn);
             }
             return val[idx];
+        }
+        if (node instanceof ast.SliceExpr) {
+            const val = this.evalExpr(node.value, opts);
+            const s = node.start !== null ? Math.trunc(this.evalExpr(node.start, opts)) : null;
+            const e = node.end !== null ? Math.trunc(this.evalExpr(node.end, opts)) : null;
+            const st = node.step !== null ? Math.trunc(this.evalExpr(node.step, opts)) : null;
+            if (Array.isArray(val)) return _pySliceIndices(s, e, st, val.length).map(i => val[i]);
+            if (typeof val === "string") return _pySliceIndices(s, e, st, val.length).map(i => val[i]).join("");
+            if (typeof val === "number") {
+                const step = st === null ? 1 : st;
+                if (step === 0) throw new utils.CompilerError("Slice step cannot be zero");
+                const big = BigInt(Math.trunc(val));
+                if (e !== null && s !== null && s >= 0 && e >= 0) {
+                    const out = [];
+                    if (step > 0) {
+                        for (let i = s; i < e; i += step) out.push(Number((big >> BigInt(i * 8)) & 0xFFn));
+                    } else {
+                        for (let i = s; i > e; i += step) out.push(Number((big >> BigInt(i * 8)) & 0xFFn));
+                    }
+                    return out;
+                }
+                const nBytes = Math.max(2, minByteWidth(Math.trunc(val)));
+                const allBytes = [];
+                for (let i = 0; i < nBytes; i++) allBytes.push(Number((big >> BigInt(i * 8)) & 0xFFn));
+                return _pySliceIndices(s, e, st, allBytes.length).map(i => allBytes[i]);
+            }
+            return val;
         }
         if (node instanceof ast.AttrExpr) {
             if (node.obj instanceof ast.Ident && node.obj.name === "dist") {
@@ -1129,7 +1394,7 @@ export class Interpreter {
     }
 
     _hasSubscript(node) {
-        if (node instanceof ast.SubscriptExpr) return true;
+        if (node instanceof ast.SubscriptExpr || node instanceof ast.SliceExpr) return true;
         if (node instanceof ast.BinaryOp) return this._hasSubscript(node.left) || this._hasSubscript(node.right);
         if (node instanceof ast.UnaryOp) return this._hasSubscript(node.operand);
         if (node instanceof ast.CallExpr) return node.args.some(a => this._hasSubscript(a));
@@ -1142,22 +1407,40 @@ export class Interpreter {
         this.ctx.deferred_evals = [];
         this.ctx.subscript_deps = [];
 
-        for (const [pos, expr, execInfo, maxBytes] of tempDeferred) {
+        for (const [pos, expr, execInfo, maxBytes, scopesSnap = []] of tempDeferred) {
             this.ctx.current_pos = pos;
             this.ctx.current_exec_info = execInfo;
-            const val = this.evalExpr(expr);
-            if (typeof val !== "number") {
-                throw new utils.CompilerError(`Deferred expression did not evaluate to integer`);
+            const savedScopes = this.localScopes;
+            this.localScopes = scopesSnap.length ? [...scopesSnap] : [];
+            let val, mult = 0;
+            try {
+                val = this.evalExpr(expr);
+                if (Array.isArray(val)) {
+                    mult = 0;
+                    if (this.ctx.home === null) this.ctx.subscript_deps.push([pos, expr, execInfo, maxBytes, scopesSnap]);
+                } else {
+                    if (typeof val !== "number") {
+                        throw new utils.CompilerError(`Deferred expression did not evaluate to integer`);
+                    }
+                    if (this._hasSubscript(expr)) {
+                        mult = 0;
+                        if (this.ctx.home === null) this.ctx.subscript_deps.push([pos, expr, execInfo, maxBytes, scopesSnap]);
+                    } else if (this.ctx.home !== null) {
+                        mult = 0;
+                    } else {
+                        const val1m = this.evalExpr(expr, { homeShift: 1_000_000 });
+                        mult = Math.trunc((val1m - val) / 1_000_000);
+                    }
+                }
+            } finally {
+                this.localScopes = savedScopes;
             }
-            let mult = 0;
-            if (this._hasSubscript(expr)) {
-                mult = 0;
-                if (this.ctx.home === null) this.ctx.subscript_deps.push([pos, expr, execInfo, maxBytes]);
-            } else if (this.ctx.home !== null) {
-                mult = 0;
-            } else {
-                const val1m = this.evalExpr(expr, { homeShift: 1_000_000 });
-                mult = Math.trunc((val1m - val) / 1_000_000);
+
+            if (Array.isArray(val)) {
+                for (let i = 0; i < Math.min(maxBytes, val.length); i++) {
+                    this.ctx.result[pos + i] = Math.trunc(val[i]) & 0xFF;
+                }
+                continue;
             }
 
             if (mult === 0) {
@@ -1209,14 +1492,24 @@ export class Interpreter {
         }
 
         if (this.ctx.subscript_deps.length) {
-            for (const [pos, expr, execInfo, maxBytes] of this.ctx.subscript_deps) {
+            for (const [pos, expr, execInfo, maxBytes, scopesSnap = []] of this.ctx.subscript_deps) {
                 this.ctx.current_pos = pos;
                 this.ctx.current_exec_info = execInfo;
+                const savedScopes = this.localScopes;
+                this.localScopes = scopesSnap.length ? [...scopesSnap] : [];
                 try {
-                    const val = Math.trunc(this.evalExpr(expr));
-                    const bytes = intToLittleEndianBytes(val, maxBytes);
-                    for (let i = 0; i < maxBytes; i++) this.ctx.result[pos + i] = bytes[i];
-                } catch (_) {}
+                    const val = this.evalExpr(expr);
+                    if (Array.isArray(val)) {
+                        for (let i = 0; i < Math.min(maxBytes, val.length); i++) {
+                            this.ctx.result[pos + i] = Math.trunc(val[i]) & 0xFF;
+                        }
+                    } else {
+                        const bytes = intToLittleEndianBytes(Math.trunc(val), maxBytes);
+                        for (let i = 0; i < maxBytes; i++) this.ctx.result[pos + i] = bytes[i];
+                    }
+                } catch (_) {} finally {
+                    this.localScopes = savedScopes;
+                }
             }
             this.ctx.subscript_deps = [];
         }
@@ -1276,5 +1569,24 @@ export class Interpreter {
             this.ctx.result[index] = delta & 0xFF;
             this.ctx.result[index + 1] = (delta >> 8) & 0xFF;
         }
+    }
+}
+
+function _pySliceIndices(start, stop, step, length) {
+    const st = step === null || step === undefined ? 1 : step;
+    if (st === 0) throw new utils.CompilerError("Slice step cannot be zero");
+    let lower, upper;
+    if (st > 0) {
+        lower = start === null || start === undefined ? 0 : (start < 0 ? Math.max(0, start + length) : Math.min(length, start));
+        upper = stop === null || stop === undefined ? length : (stop < 0 ? Math.max(0, stop + length) : Math.min(length, stop));
+        const out = [];
+        for (let i = lower; i < upper; i += st) out.push(i);
+        return out;
+    } else {
+        lower = start === null || start === undefined ? length - 1 : (start < 0 ? Math.max(-1, start + length) : Math.min(length - 1, start));
+        upper = stop === null || stop === undefined ? -1 : (stop < 0 ? Math.max(-1, stop + length) : Math.min(length - 1, stop));
+        const out = [];
+        for (let i = lower; i > upper; i += st) out.push(i);
+        return out;
     }
 }

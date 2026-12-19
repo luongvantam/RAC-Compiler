@@ -50,7 +50,7 @@ count                  # Gọi/đánh giá biến count
     - `str <biến> "<chuỗi>"` (khai báo biến chuỗi)
     - `str <biến>` (gọi lại chuỗi thô của biến)
   - Mảng / Danh sách (Arrays):
-    - `[<pt1>; <pt2>; ...]` (inline)
+    - `[<pt1>; <pt2>; ...]` (inline — dùng dấu `;`, không dùng dấu `,`)
     - Khối nhiều dòng:
       ```
       [
@@ -84,7 +84,7 @@ var delta = dist.launcher
 
 ## 4. Bí danh (Aliases)
 * **Cú pháp:**
-  - `<var/reg/gadget/label/...> as <tên_mới>`
+  - `<var/reg/gadget/label/...> as <tên_mới>` (chỉ áp dụng khi dòng không chứa phép gán `=` ở mức ngoài cùng)
   - `@using <tên_mới> = <target>`
   - `@section.<tên_cũ> [at <gốc> backup <sao_lưu>] as <tên_mới>`
   - `@set.<tên_cũ> [at <gốc> backup <sao_lưu>] as <tên_mới>`
@@ -243,14 +243,29 @@ r1 = 0x5
   - `calc(<biểu_thức>)` (alias cũ, tương đương viết trực tiếp `<biểu_thức>`)
   - `adr_arith <nhãn_1> <+/-> adr_arith <nhãn_2> ...`
   - `adr_arith [<offset_1>] <nhãn_1> <+/-> adr_arith [<offset_2>] <nhãn_2> ...`
+  - **Quy tắc số byte cho `+` và `-`** (khi không gán vào thanh ghi):
+    - Phép `+`: số byte tối thiểu = `max(bytes(a), bytes(b))` (vd: `0x01 + 0x0002` → `03 00`, `0x01 + 0x00000002` → `03 00 00 00`).
+    - Phép `-`: số byte tối thiểu = `min(bytes(a), bytes(b))` (vd: `0x0005 - 0x01` → `04`, `0x00000005 - 0x01` → `04`).
+    - Nếu giá trị kết quả thực tế không vừa mức tối thiểu, compiler tự mở rộng vừa đủ để không mất dữ liệu (vd: `0x0200 - 0x01` → `ff 01`, `adr(target) - 0x02` → `2e d7`).
+  - **Chỉ mục & cắt lát (Indexing & Slicing):**
+    - Hỗ trợ `[index]` và `[start:end]` / `[start:end:step]` (kể cả `[:end]`, `[start:]`, `[:]`, index âm, step âm).
+    - Áp dụng cho: `adr(...)[...]`, `eval(...)[...]` / `calc(...)[...]`, `(...)[...]`, biến (`int`, `adr`, chuỗi `"..."`, list `[1; 2; 3]`), hàm có `return`, và hàm không có `return` (lấy/cắt trực tiếp trên các byte hàm đó phát ra, kể cả byte deferred).
 
 ```
 var x = 0x1 + 0x2 * 0x3                   # Kết quả: 0x7
 er14 = $target + dist.main
 eval(0x1 + 0x2 * 0x3)                     # Alias cũ -> 0x7
+eval(a) + (b)                             # Ghép biểu thức bình thường
 calc(adr(label1) - adr(label2))
 adr_arith start - adr_arith end
 adr_arith [+4] start - adr_arith [-2] end
+
+0x01 + 0x0002                             # -> 03 00 (2 byte)
+0x0005 - 0x01                             # -> 04 (1 byte)
+(0x123456)[0:2]                           # -> 56 34
+eval(adr(zero, 0x1234))[0]                # -> 34
+var s = "hello" ; s[0:3]                  # -> "hel"
+var arr = [1; 2; 3] ; arr[1]              # -> 02
 ```
 
 ## 14. Vòng lặp & Đệm dữ liệu (Loops & Padding)

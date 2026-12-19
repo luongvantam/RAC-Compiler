@@ -382,13 +382,14 @@ class Parser:
         if len(tokens) == 1 and first.type == "TOKEN_LIT":
             return ast.TokenLiteralStmt(line=first.line, col=first.col, content=str(first.value))
 
-        # 6. Alias: `<target> as <alias>` (not starting with string)
+        # 6. Alias: `<target> as <alias>` (not starting with string, and no top-level `=` assignment)
         if (
             len(tokens) >= 3
             and tokens[-2].type == "IDENT"
             and str(tokens[-2].value).lower() == "as"
             and tokens[-1].type == "IDENT"
             and first.type not in ("STRING", "TOKEN_LIT")
+            and _find_top_level_op(tokens[:-2], "=") == -1
         ):
             target = tokens_to_raw_text(tokens[:-2]).strip()
             alias = str(tokens[-1].value).lower()
@@ -494,13 +495,14 @@ class Parser:
         if seq_stmt is not None:
             return seq_stmt
 
-        # 13. Legacy `eval(...)` or `calc(...)`
+        # 13. Legacy `eval(...)` or `calc(...)` (only when outer parens match the entire call)
         if (
             first.type == "IDENT"
             and str(first.value).lower() in ("eval", "calc")
             and len(tokens) >= 3
             and tokens[1].type == "LPAREN"
             and tokens[-1].type == "RPAREN"
+            and _matching_rparen_at_end(tokens, 1)
         ):
             inner_toks = tokens[2:-1]
             expr = self.parse_expression_tokens(inner_toks)
@@ -1100,11 +1102,31 @@ class _ExprParser:
                 node = ast.AttrExpr(line=tok.line, col=tok.col, obj=node, attr=str(attr_tok.value).lower())
             elif tok.type == "LBRACKET":
                 self.advance()
-                idx_expr = self.parse_expr(0)
-                if self.at_end() or self.peek().type != "RBRACKET":
-                    raise self._error("Unmatched '[' in subscript", tok)
-                self.advance()
-                node = ast.SubscriptExpr(line=tok.line, col=tok.col, value=node, index=idx_expr)
+                start_expr: Optional[ast.ASTNode] = None
+                if not self.at_end() and self.peek().type == "COLON":
+                    start_expr = None
+                else:
+                    start_expr = self.parse_expr(0)
+                if not self.at_end() and self.peek().type == "COLON":
+                    self.advance()
+                    end_expr: Optional[ast.ASTNode] = None
+                    if not self.at_end() and self.peek().type not in ("COLON", "RBRACKET"):
+                        end_expr = self.parse_expr(0)
+                    step_expr: Optional[ast.ASTNode] = None
+                    if not self.at_end() and self.peek().type == "COLON":
+                        self.advance()
+                        if not self.at_end() and self.peek().type != "RBRACKET":
+                            step_expr = self.parse_expr(0)
+                    if self.at_end() or self.peek().type != "RBRACKET":
+                        raise self._error("Unmatched '[' in slice", tok)
+                    self.advance()
+                    node = ast.SliceExpr(line=tok.line, col=tok.col, value=node, start=start_expr, end=end_expr, step=step_expr)
+                else:
+                    if self.at_end() or self.peek().type != "RBRACKET":
+                        raise self._error("Unmatched '[' in subscript", tok)
+                    self.advance()
+                    assert start_expr is not None
+                    node = ast.SubscriptExpr(line=tok.line, col=tok.col, value=node, index=start_expr)
             else:
                 break
         return node
@@ -1114,6 +1136,18 @@ class _ReturnMarkerStmt(ast.ASTNode):
     def __init__(self, line: int, col: int, expr: ast.ASTNode):
         super().__init__(line=line, col=col)
         self.expr = expr
+
+
+def _matching_rparen_at_end(tokens: List[Token], lparen_idx: int) -> bool:
+    depth = 0
+    for i in range(lparen_idx, len(tokens)):
+        if tokens[i].type == "LPAREN":
+            depth += 1
+        elif tokens[i].type == "RPAREN":
+            depth -= 1
+            if depth == 0:
+                return i == len(tokens) - 1
+    return False
 
 
 def _split_top_level(tokens: List[Token], sep_type: str) -> List[List[Token]]:

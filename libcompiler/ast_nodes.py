@@ -63,6 +63,14 @@ class SubscriptExpr(ASTNode):
 
 
 @dataclass
+class SliceExpr(ASTNode):
+    value: ASTNode = field(default_factory=ASTNode)
+    start: Optional[ASTNode] = None
+    end: Optional[ASTNode] = None
+    step: Optional[ASTNode] = None
+
+
+@dataclass
 class ListLit(ASTNode):
     elements: List[ASTNode] = field(default_factory=list)
 

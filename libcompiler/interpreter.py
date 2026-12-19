@@ -684,14 +684,37 @@ class Interpreter:
                 self._defer_expr(expr, max_bytes=2)
                 return
 
-        # 5. Check standalone `adr(...)[idx]`
+        # 4b. Check standalone `user_func(...)[idx]` or `user_func(...)[start:end]` where func has no `return`
         if (
-            isinstance(expr, ast.SubscriptExpr)
+            isinstance(expr, (ast.SubscriptExpr, ast.SliceExpr))
             and isinstance(expr.value, ast.CallExpr)
             and isinstance(expr.value.func, ast.Ident)
-            and expr.value.func.name == "adr"
+            and expr.value.func.name in self.ctx.defined_functions
+            and self.ctx.defined_functions[expr.value.func.name].return_expr is None
         ):
-            self._defer_expr(expr, max_bytes=1)
+            if isinstance(expr, ast.SliceExpr):
+                self._exec_slice_func_stmt(expr, target_reg_bytes=target_reg_bytes)
+            else:
+                self._exec_subscript_func_stmt(expr, target_reg_bytes=target_reg_bytes)
+            return
+
+        # 5. Check standalone `<expr>[idx]` depending on addresses (e.g. `adr(...)[idx]`, `eval(...)[idx]`, `(...)[idx]`, `func(...)[idx]`)
+        if isinstance(expr, ast.SubscriptExpr) and (
+            self._depends_on_addresses(expr)
+            or (
+                isinstance(expr.value, ast.CallExpr)
+                and isinstance(expr.value.func, ast.Ident)
+                and expr.value.func.name == "adr"
+            )
+        ):
+            max_bytes = target_reg_bytes if target_reg_bytes is not None else 1
+            self._defer_expr(expr, max_bytes=max_bytes)
+            return
+
+        # 5b. Check standalone `<expr>[start:end]` depending on addresses
+        if isinstance(expr, ast.SliceExpr) and self._depends_on_addresses(expr):
+            max_bytes = target_reg_bytes if target_reg_bytes is not None else self._estimate_slice_bytes(expr)
+            self._defer_expr(expr, max_bytes=max_bytes)
             return
 
         # 6. Check if expression depends on addresses/labels/deferred sections
@@ -700,20 +723,67 @@ class Interpreter:
             self._defer_expr(expr, max_bytes=max_bytes)
             return
 
-        # 9. Check if standalone var[idx] where var holds string or semicolon items
-        if isinstance(expr, ast.SubscriptExpr) and isinstance(expr.value, ast.Ident) and self._has_var(expr.value.name):
+        # 9. Check if standalone var[idx] or var[start:end] where var holds string, semicolon items, or list block
+        if isinstance(expr, (ast.SubscriptExpr, ast.SliceExpr)) and isinstance(expr.value, ast.Ident) and self._has_var(expr.value.name):
             raw_val = self._lookup_var(expr.value.name)
-            if isinstance(raw_val, str) and (";" in raw_val or raw_val.startswith('"')):
-                idx = int(self.eval_expr(expr.index))
-                if raw_val.startswith('"') and raw_val.endswith('"'):
-                    inner = raw_val[1:-1]
-                    if 0 <= idx < len(inner):
-                        self._append_chars(inner[idx])
+            if isinstance(raw_val, list) and raw_val and all(isinstance(x, ast.ASTNode) for x in raw_val):
+                if isinstance(expr, ast.SliceExpr):
+                    s = int(self.eval_expr(expr.start)) if expr.start is not None else None
+                    e = int(self.eval_expr(expr.end)) if expr.end is not None else None
+                    st = int(self.eval_expr(expr.step)) if expr.step is not None else None
+                    for item_stmt in raw_val[slice(s, e, st)]:
+                        self.exec_stmt(item_stmt)
                     return
-                items = [x.strip() for x in raw_val.split(";") if x.strip()]
-                if 0 <= idx < len(items):
-                    self._exec_inline_source(items[idx], node.line)
-                return
+                idx = int(self.eval_expr(expr.index))
+                if -len(raw_val) <= idx < len(raw_val):
+                    self.exec_stmt(raw_val[idx])
+                    return
+                raise utils.CompilerError(
+                    f"Index {idx} out of range for list '{expr.value.name}' (length {len(raw_val)})"
+                )
+            if isinstance(raw_val, str):
+                if isinstance(expr, ast.SliceExpr):
+                    s = int(self.eval_expr(expr.start)) if expr.start is not None else None
+                    e = int(self.eval_expr(expr.end)) if expr.end is not None else None
+                    st = int(self.eval_expr(expr.step)) if expr.step is not None else None
+                    sl = slice(s, e, st)
+                    if ";" in raw_val:
+                        items = [x.strip() for x in raw_val.split(";") if x.strip()]
+                        for item in items[sl]:
+                            self._exec_inline_source(item, node.line)
+                        return
+                    if raw_val.startswith('"') and raw_val.endswith('"'):
+                        inner = raw_val[1:-1]
+                        for ch in inner[sl]:
+                            self._append_chars(ch)
+                        return
+                    try:
+                        int(raw_val, 0)
+                    except ValueError:
+                        for ch in raw_val[sl]:
+                            self._append_chars(ch)
+                        return
+                else:
+                    idx = int(self.eval_expr(expr.index))
+                    if ";" in raw_val:
+                        items = [x.strip() for x in raw_val.split(";") if x.strip()]
+                        if 0 <= idx < len(items):
+                            self._exec_inline_source(items[idx], node.line)
+                        return
+                    if raw_val.startswith('"') and raw_val.endswith('"'):
+                        inner = raw_val[1:-1]
+                        if 0 <= idx < len(inner):
+                            self._append_chars(inner[idx])
+                        return
+                    try:
+                        int(raw_val, 0)
+                    except ValueError:
+                        if 0 <= idx < len(raw_val):
+                            self._append_chars(raw_val[idx])
+                            return
+                        raise utils.CompilerError(
+                            f"Index {idx} out of range for string '{expr.value.name}' (length {len(raw_val)})"
+                        )
 
         # 10. Validate unknown standalone identifier (like `check_error.rsc` where `var a = True; a`)
         if isinstance(expr, ast.Ident) and not self._has_var(expr.name) and expr.name not in self.ctx.labels and expr.name not in self.ctx.global_labels:
@@ -730,7 +800,22 @@ class Interpreter:
                 else:
                     raise utils.CompilerError(t("err_unsupported_eval_type_var0_4f9c", var0=type(item)))
         elif isinstance(val, int):
-            self._emit_int_hex(val, min_bytes=target_reg_bytes or 1)
+            min_b = target_reg_bytes
+            if min_b is None:
+                inner = expr
+                while (
+                    isinstance(inner, ast.CallExpr)
+                    and isinstance(inner.func, ast.Ident)
+                    and inner.func.name in ("eval", "calc")
+                    and len(inner.args) == 1
+                ):
+                    inner = inner.args[0]
+                if isinstance(inner, ast.BinaryOp) and inner.op in ("+", "-"):
+                    op_w = self._expr_byte_width(inner)
+                    min_b = op_w if op_w is not None else 1
+                else:
+                    min_b = 1
+            self._emit_int_hex(val, min_bytes=min_b)
         elif isinstance(val, str):
             self._append_chars(val)
         else:
@@ -767,6 +852,90 @@ class Interpreter:
                 self.exec_stmt(stmt)
         finally:
             self._depth -= 1
+
+    def _exec_slice_func_stmt(self, expr: ast.SliceExpr, target_reg_bytes: Optional[int] = None) -> None:
+        call: ast.CallExpr = expr.value  # type: ignore[assignment]
+        fname = call.func.name  # type: ignore[attr-defined]
+        s = int(self.eval_expr(expr.start)) if expr.start is not None else None
+        e = int(self.eval_expr(expr.end)) if expr.end is not None else None
+        st = int(self.eval_expr(expr.step)) if expr.step is not None else None
+        start_len = len(self.ctx.result)
+        def_start = len(self.ctx.deferred_evals)
+        self._invoke_user_func(fname, call.args, call.raw_args, call.line, target_reg_bytes=None)
+        captured_bytes = self.ctx.result[start_len:]
+        captured_deferred = self.ctx.deferred_evals[def_start:]
+        del self.ctx.result[start_len:]
+        del self.ctx.deferred_evals[def_start:]
+        indices = list(range(*slice(s, e, st).indices(len(captured_bytes))))
+        for idx in indices:
+            target = start_len + idx
+            matched = False
+            for entry in captured_deferred:
+                if len(entry) == 5:
+                    d_pos, d_expr, d_exec_info, d_max_bytes, d_scopes = entry
+                else:
+                    d_pos, d_expr, d_exec_info, d_max_bytes = entry
+                    d_scopes = []
+                if d_pos <= target < d_pos + d_max_bytes:
+                    byte_off = target - d_pos
+                    out_expr: ast.ASTNode = d_expr
+                    if d_max_bytes > 1 or byte_off != 0:
+                        out_expr = ast.SubscriptExpr(
+                            line=expr.line,
+                            col=expr.col,
+                            value=d_expr,
+                            index=ast.NumberLit(line=expr.line, col=expr.col, value=byte_off, raw=str(byte_off)),
+                        )
+                    saved_exec = self.ctx.current_exec_info
+                    self.ctx.current_exec_info = d_exec_info
+                    self.ctx.deferred_evals.append((len(self.ctx.result), out_expr, d_exec_info, 1, d_scopes))
+                    self.ctx.result.append(0)
+                    self.ctx.current_exec_info = saved_exec
+                    matched = True
+                    break
+            if not matched:
+                self._emit_int_hex(captured_bytes[idx], min_bytes=1)
+
+    def _exec_subscript_func_stmt(self, expr: ast.SubscriptExpr, target_reg_bytes: Optional[int] = None) -> None:
+        call: ast.CallExpr = expr.value  # type: ignore[assignment]
+        fname = call.func.name  # type: ignore[attr-defined]
+        idx = int(self.eval_expr(expr.index))
+        start_len = len(self.ctx.result)
+        def_start = len(self.ctx.deferred_evals)
+        self._invoke_user_func(fname, call.args, call.raw_args, call.line, target_reg_bytes=None)
+        captured_bytes = self.ctx.result[start_len:]
+        captured_deferred = self.ctx.deferred_evals[def_start:]
+        del self.ctx.result[start_len:]
+        del self.ctx.deferred_evals[def_start:]
+        if idx < 0 or idx >= len(captured_bytes):
+            raise utils.CompilerError(
+                f"Index {idx} out of range for output of '{fname}' (length {len(captured_bytes)})"
+            )
+        target = start_len + idx
+        for entry in captured_deferred:
+            if len(entry) == 5:
+                d_pos, d_expr, d_exec_info, d_max_bytes, d_scopes = entry
+            else:
+                d_pos, d_expr, d_exec_info, d_max_bytes = entry
+                d_scopes = []
+            if d_pos <= target < d_pos + d_max_bytes:
+                byte_off = target - d_pos
+                out_expr: ast.ASTNode = d_expr
+                if d_max_bytes > 1 or byte_off != 0:
+                    out_expr = ast.SubscriptExpr(
+                        line=expr.line,
+                        col=expr.col,
+                        value=d_expr,
+                        index=ast.NumberLit(line=expr.line, col=expr.col, value=byte_off, raw=str(byte_off)),
+                    )
+                emit_bytes = target_reg_bytes if target_reg_bytes is not None else 1
+                saved_exec = self.ctx.current_exec_info
+                self.ctx.current_exec_info = d_exec_info
+                self.ctx.deferred_evals.append((len(self.ctx.result), out_expr, d_exec_info, emit_bytes, d_scopes))
+                self.ctx.result.extend([0] * emit_bytes)
+                self.ctx.current_exec_info = saved_exec
+                return
+        self._emit_int_hex(captured_bytes[idx], min_bytes=target_reg_bytes or 1)
 
     def _invoke_user_func(
         self,
@@ -920,25 +1089,91 @@ class Interpreter:
             return self._depends_on_addresses(node.operand)
         if isinstance(node, ast.SubscriptExpr):
             return self._depends_on_addresses(node.value) or self._depends_on_addresses(node.index)
+        if isinstance(node, ast.SliceExpr):
+            return (
+                self._depends_on_addresses(node.value)
+                or (node.start is not None and self._depends_on_addresses(node.start))
+                or (node.end is not None and self._depends_on_addresses(node.end))
+                or (node.step is not None and self._depends_on_addresses(node.step))
+            )
         if isinstance(node, ast.ListLit):
             return any(self._depends_on_addresses(e) for e in node.elements)
         return False
 
+    def _estimate_slice_bytes(self, expr: ast.SliceExpr) -> int:
+        try:
+            s = int(self.eval_expr(expr.start)) if expr.start is not None else 0
+            e = int(self.eval_expr(expr.end)) if expr.end is not None else None
+            st = int(self.eval_expr(expr.step)) if expr.step is not None else 1
+            if e is not None and st != 0:
+                if (st > 0 and s >= 0 and e >= 0) or (st < 0 and s >= 0 and e >= 0):
+                    return len(range(s, e, st))
+                return max(0, len(range(*slice(s, e, st).indices(max(e, s) + 1))))
+        except Exception:
+            pass
+        return self._estimate_expr_bytes(expr.value)
+
+    def _min_bytes_for_int(self, val: int) -> int:
+        if val < 0:
+            n_bytes = 1
+            while val < -(1 << (n_bytes * 8 - 1)):
+                n_bytes += 1
+            return n_bytes
+        n_bytes = 1
+        while val >= (1 << (n_bytes * 8)):
+            n_bytes += 1
+        return n_bytes
+
+    def _expr_byte_width(self, node: ast.ASTNode) -> Optional[int]:
+        if isinstance(node, ast.NumberLit):
+            if node.byte_width is not None:
+                return node.byte_width
+            return self._min_bytes_for_int(node.value)
+        if isinstance(node, ast.UnaryOp):
+            return self._expr_byte_width(node.operand)
+        if isinstance(node, ast.BinaryOp):
+            lw = self._expr_byte_width(node.left)
+            rw = self._expr_byte_width(node.right)
+            if lw is not None and rw is not None:
+                if node.op == "+":
+                    return max(lw, rw)
+                if node.op == "-":
+                    return min(lw, rw)
+                return max(lw, rw)
+            return lw if lw is not None else rw
+        if isinstance(node, ast.CallExpr) and isinstance(node.func, ast.Ident):
+            fn = node.func.name
+            if fn in ("eval", "calc") and len(node.args) == 1:
+                return self._expr_byte_width(node.args[0])
+            if fn in ("adr", "sizeof", "dist", "homeof", "pr_org", "pr_backup"):
+                return 2
+            return None
+        if isinstance(node, ast.SubscriptExpr):
+            return 1
+        if isinstance(node, ast.Ident):
+            if self._has_var(node.name):
+                v = self._lookup_var(node.name)
+                if isinstance(v, ast.ASTNode):
+                    return self._expr_byte_width(v)
+                if isinstance(v, int):
+                    return self._min_bytes_for_int(v)
+            if node.name in self.ctx.labels or node.name in self.ctx.global_labels or node.name == "$":
+                return 2
+        return None
+
     def _estimate_expr_bytes(self, expr: ast.ASTNode) -> int:
+        op_w = self._expr_byte_width(expr) if isinstance(expr, ast.BinaryOp) and expr.op in ("+", "-") else None
         try:
             val_est = self.eval_expr(expr, pass1_estimate=True)
             if isinstance(val_est, int):
-                if val_est < 0:
-                    n_bytes = 1
-                    while val_est < -(1 << (n_bytes * 8 - 1)):
-                        n_bytes += 1
-                else:
-                    n_bytes = 1
-                    while val_est >= (1 << (n_bytes * 8)):
-                        n_bytes += 1
+                n_bytes = self._min_bytes_for_int(val_est)
+                if op_w is not None:
+                    return max(op_w, n_bytes)
                 return max(2, n_bytes)
         except Exception:
             pass
+        if op_w is not None:
+            return op_w
         # Fallback: inspect hex literals inside AST
         max_w = self._max_hex_lit_bytes(expr)
         return max(2, max_w)
@@ -955,7 +1190,8 @@ class Interpreter:
         return 2
 
     def _defer_expr(self, expr: ast.ASTNode, max_bytes: int = 2) -> None:
-        self.ctx.deferred_evals.append((len(self.ctx.result), expr, self.ctx.current_exec_info, max_bytes))
+        scopes_snap = [dict(s) for s in self.local_scopes] if self.local_scopes else []
+        self.ctx.deferred_evals.append((len(self.ctx.result), expr, self.ctx.current_exec_info, max_bytes, scopes_snap))
         self.ctx.result.extend([0] * max_bytes)
 
     def eval_expr(
@@ -999,6 +1235,23 @@ class Interpreter:
             if isinstance(val, int) and not isinstance(val, utils.AdrInt):
                 val = utils.AdrInt(val)
             return val[idx]
+        if isinstance(node, ast.SliceExpr):
+            val = self.eval_expr(node.value, home_shift=home_shift, pass1_estimate=pass1_estimate, allow_pass1_zero=allow_pass1_zero)
+            s = int(self.eval_expr(node.start, home_shift=home_shift, pass1_estimate=pass1_estimate, allow_pass1_zero=allow_pass1_zero)) if node.start is not None else None
+            e = int(self.eval_expr(node.end, home_shift=home_shift, pass1_estimate=pass1_estimate, allow_pass1_zero=allow_pass1_zero)) if node.end is not None else None
+            st = int(self.eval_expr(node.step, home_shift=home_shift, pass1_estimate=pass1_estimate, allow_pass1_zero=allow_pass1_zero)) if node.step is not None else None
+            if isinstance(val, (list, str)):
+                return val[s:e:st]
+            if isinstance(val, int):
+                step = 1 if st is None else st
+                if step == 0:
+                    raise utils.CompilerError("Slice step cannot be zero")
+                if e is not None and s is not None and s >= 0 and e >= 0:
+                    return [(val >> (i * 8)) & 0xFF for i in range(s, e, step)]
+                n_bytes = max(2 if isinstance(val, utils.AdrInt) else 1, (val.bit_length() + 7) // 8)
+                all_bytes = [(val >> (i * 8)) & 0xFF for i in range(n_bytes)]
+                return all_bytes[s:e:st]
+            return val[s:e:st]
         if isinstance(node, ast.AttrExpr):
             if isinstance(node.obj, ast.Ident) and node.obj.name == "dist":
                 sec_name = self.ctx.aliases.get(node.attr, node.attr)
@@ -1229,7 +1482,7 @@ class Interpreter:
     # === Pass 2 Resolution & Memory Layout ===
 
     def _has_subscript(self, node: ast.ASTNode) -> bool:
-        if isinstance(node, ast.SubscriptExpr):
+        if isinstance(node, (ast.SubscriptExpr, ast.SliceExpr)):
             return True
         if isinstance(node, ast.BinaryOp):
             return self._has_subscript(node.left) or self._has_subscript(node.right)
@@ -1245,15 +1498,22 @@ class Interpreter:
         self.ctx.deferred_evals.clear()
         self.ctx.subscript_deps = []
 
-        for pos, expr, exec_info, max_bytes in temp_deferred:
+        for entry in temp_deferred:
+            if len(entry) == 5:
+                pos, expr, exec_info, max_bytes, scopes_snap = entry
+            else:
+                pos, expr, exec_info, max_bytes = entry
+                scopes_snap = []
             self.ctx.current_pos = pos
             self.ctx.current_exec_info = exec_info
+            saved_scopes = self.local_scopes
+            self.local_scopes = list(scopes_snap) if scopes_snap else []
             try:
                 val = self.eval_expr(expr)
                 if self._has_subscript(expr):
                     mult = 0
                     if self.ctx.home is None:
-                        self.ctx.subscript_deps.append((pos, expr, exec_info, max_bytes))
+                        self.ctx.subscript_deps.append((pos, expr, exec_info, max_bytes, scopes_snap))
                 elif self.ctx.home is not None:
                     mult = 0
                 else:
@@ -1261,6 +1521,14 @@ class Interpreter:
                     mult = (val_1m - val) // 1_000_000
             except Exception as e:
                 raise utils.CompilerError(t("err_deferred_eval_error_in_66c8", var0=expr, var1=e))
+            finally:
+                self.local_scopes = saved_scopes
+
+            if isinstance(val, list):
+                if mult == 0:
+                    for i in range(min(max_bytes, len(val))):
+                        self.ctx.result[pos + i] = int(val[i]) & 0xFF
+                continue
 
             if not isinstance(val, int):
                 raise utils.CompilerError(t("err_eval_var0_not_integer_aece", var0=expr))
@@ -1317,16 +1585,30 @@ class Interpreter:
                     utils.note(t("note_warn_total_length_after_36ac", var0=current_size, var1=max_size))
 
         if self.ctx.subscript_deps:
-            for pos, expr, exec_info, max_bytes in self.ctx.subscript_deps:
+            for entry in self.ctx.subscript_deps:
+                if len(entry) == 5:
+                    pos, expr, exec_info, max_bytes, scopes_snap = entry
+                else:
+                    pos, expr, exec_info, max_bytes = entry
+                    scopes_snap = []
                 self.ctx.current_pos = pos
                 self.ctx.current_exec_info = exec_info
+                saved_scopes = self.local_scopes
+                self.local_scopes = list(scopes_snap) if scopes_snap else []
                 try:
-                    val = int(self.eval_expr(expr))
-                    val &= (1 << (max_bytes * 8)) - 1
-                    for i in range(max_bytes):
-                        self.ctx.result[pos + i] = (val >> (8 * i)) & 0xFF
+                    val = self.eval_expr(expr)
+                    if isinstance(val, list):
+                        for i in range(min(max_bytes, len(val))):
+                            self.ctx.result[pos + i] = int(val[i]) & 0xFF
+                    else:
+                        val = int(val)
+                        val &= (1 << (max_bytes * 8)) - 1
+                        for i in range(max_bytes):
+                            self.ctx.result[pos + i] = (val >> (8 * i)) & 0xFF
                 except Exception:
                     pass
+                finally:
+                    self.local_scopes = saved_scopes
             self.ctx.subscript_deps.clear()
 
         is_final_pass = not self.ctx.is_pass1

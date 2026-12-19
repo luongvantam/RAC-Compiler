@@ -388,14 +388,15 @@ export class Parser {
             return new ast.TokenLiteralStmt(first.line, first.col, String(first.value));
         }
 
-        // 6. Alias: `<target> as <alias>`
+        // 6. Alias: `<target> as <alias>` (not starting with string, and no top-level `=` assignment)
         if (
             tokens.length >= 3 &&
             tokens[tokens.length - 2].type === "IDENT" &&
             String(tokens[tokens.length - 2].value).toLowerCase() === "as" &&
             tokens[tokens.length - 1].type === "IDENT" &&
             first.type !== "STRING" &&
-            first.type !== "TOKEN_LIT"
+            first.type !== "TOKEN_LIT" &&
+            findTopLevelOp(tokens.slice(0, -2), "=") === -1
         ) {
             const target = tokensToRawText(tokens.slice(0, -2)).trim();
             const alias = String(tokens[tokens.length - 1].value).toLowerCase();
@@ -498,13 +499,14 @@ export class Parser {
         const seqStmt = this._tryParseNumberSequence(tokens);
         if (seqStmt !== null) return seqStmt;
 
-        // 13. Legacy `eval(...)` or `calc(...)`
+        // 13. Legacy `eval(...)` or `calc(...)` (only when outer parens match the entire call)
         if (
             first.type === "IDENT" &&
             (String(first.value).toLowerCase() === "eval" || String(first.value).toLowerCase() === "calc") &&
             tokens.length >= 3 &&
             tokens[1].type === "LPAREN" &&
-            tokens[tokens.length - 1].type === "RPAREN"
+            tokens[tokens.length - 1].type === "RPAREN" &&
+            matchingRparenAtEnd(tokens, 1)
         ) {
             const innerToks = tokens.slice(2, -1);
             const expr = this.parseExpressionTokens(innerToks);
@@ -1101,18 +1103,55 @@ class ExprParser {
                 node = new ast.AttrExpr(tok.line, tok.col, node, String(attrTok.value).toLowerCase());
             } else if (tok.type === "LBRACKET") {
                 this.advance();
-                const idxExpr = this.parseExpr(0);
-                if (this.atEnd() || this.peek().type !== "RBRACKET") {
-                    throw this._error("Unmatched '[' in subscript", tok);
+                let startExpr = null;
+                if (!this.atEnd() && this.peek().type === "COLON") {
+                    startExpr = null;
+                } else {
+                    startExpr = this.parseExpr(0);
                 }
-                this.advance();
-                node = new ast.SubscriptExpr(tok.line, tok.col, node, idxExpr);
+                if (!this.atEnd() && this.peek().type === "COLON") {
+                    this.advance();
+                    let endExpr = null;
+                    if (!this.atEnd() && this.peek().type !== "COLON" && this.peek().type !== "RBRACKET") {
+                        endExpr = this.parseExpr(0);
+                    }
+                    let stepExpr = null;
+                    if (!this.atEnd() && this.peek().type === "COLON") {
+                        this.advance();
+                        if (!this.atEnd() && this.peek().type !== "RBRACKET") {
+                            stepExpr = this.parseExpr(0);
+                        }
+                    }
+                    if (this.atEnd() || this.peek().type !== "RBRACKET") {
+                        throw this._error("Unmatched '[' in slice", tok);
+                    }
+                    this.advance();
+                    node = new ast.SliceExpr(tok.line, tok.col, node, startExpr, endExpr, stepExpr);
+                } else {
+                    if (this.atEnd() || this.peek().type !== "RBRACKET") {
+                        throw this._error("Unmatched '[' in subscript", tok);
+                    }
+                    this.advance();
+                    node = new ast.SubscriptExpr(tok.line, tok.col, node, startExpr);
+                }
             } else {
                 break;
             }
         }
         return node;
     }
+}
+
+function matchingRparenAtEnd(tokens, lparenIdx) {
+    let depth = 0;
+    for (let i = lparenIdx; i < tokens.length; i++) {
+        if (tokens[i].type === "LPAREN") depth++;
+        else if (tokens[i].type === "RPAREN") {
+            depth--;
+            if (depth === 0) return i === tokens.length - 1;
+        }
+    }
+    return false;
 }
 
 function splitTopLevel(tokens, sepType) {

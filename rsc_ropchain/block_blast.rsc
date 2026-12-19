@@ -17,6 +17,8 @@
 #   0xD400..0xD4BF = 8 printable ASCII rows (24 B/row, stride 0x18)
 
 def bl_br : 0x11974
+def er2_1_pop_er8 : 0x2840C
+def er0_0         : 0x09C28
 
 # === Hot UI loop (0xD630..wait_key_end) backed up at 0xE9D4 ===
 lbl redraw
@@ -43,13 +45,11 @@ lbl redraw_print
     xr0 = hex 08 39, 0xD4A8
     smallprint
     setlr_pc
-    # Score "XX" (no prefix) centered vertically at y=0x19 in left margin
+    # Score decimal (0..255) centered vertically at y=0x19 in left margin
     er0 = 0xD286
     r0 = [er0]
-    hex_byte
     er2 = adr(s_hud) + 2
-    [er2]=er0,r2=0,pop er4,rt
-    0x0000
+    hex_to_dec
     xr0 = hex 08 19, adr(s_hud)
     smallprint
     er14 = adr(ghost_restore) - 2
@@ -66,8 +66,8 @@ lbl wait_key
     getscancode
     setlr_pc
     # Advance RNG counter on every keypress
-    er8 = 0xD28E
-    er2 = 0x0001
+    er2_1_pop_er8
+    0xD28E
     [er8] += er2,pop xr8
     hex 00 00 00 00
     er2 = 0xD296
@@ -82,6 +82,10 @@ lbl wait_key_end
 # === One-time init (runs once from launcher) ===
 lbl start
     setlr_pc
+    setsfr
+    di, rt
+    xr0 = 0xD0F5, 0x0001
+    [er0] = r2,rt
     xr0 = 0xE9D4, 0xD630
     bl memcpy,pop er0
     adr(wait_key_end) - 0xD630
@@ -113,20 +117,13 @@ lbl init_winit
 lbl init_row
     er2 = 0xD290
     er0 = [er2],r2=9,rt
-    er4 = 0xD406
+    er4 = 0xD417
     er2 = 0x0018
     er0*=r2,er2=er0,er0+=er4,rt
-    er2 = 0x007C
-    [er0] = r2,rt
-    er8 = 0x0009
-    er0+=er8,rt
-    [er0] = r2,rt
-    er8 = 0x0008
-    er0+=er8,rt
     er2 = 0x0000
     [er0] = r2,rt
-    er8 = 0xD290
-    er2 = 0x0001
+    er2_1_pop_er8
+    0xD290
     [er8] += er2,pop xr8
     hex 00 00 00 00
     er2 = 0xD290
@@ -251,8 +248,13 @@ lbl chk_bounds
     er0-er2_gt,r0=0|r0=1,rt
     xr12 = adr(tbl_bl), adr(chk_bound_y) - 2
     bl_br
-    adr(gd_fail) - 2
+    adr(clamp_x) - 2
     sp = er14, pop er14
+
+lbl clamp_x
+    setlr_pc
+    er0 = 0xD280
+    [er0] = er2,rt
 
 lbl chk_bound_y
     setlr_pc
@@ -269,8 +271,13 @@ lbl chk_bound_y
     er0-er2_gt,r0=0|r0=1,rt
     xr12 = adr(tbl_bl), adr(chk_cells_init) - 2
     bl_br
-    adr(gd_fail) - 2
+    adr(clamp_y) - 2
     sp = er14, pop er14
+
+lbl clamp_y
+    setlr_pc
+    er0 = 0xD282
+    [er0] = er2,rt
 
 lbl chk_cells_init
     setlr_pc
@@ -327,8 +334,8 @@ lbl chk_cells_loop
 
 lbl chk_next
     setlr_pc
-    er8 = 0xD290
-    er2 = 0x0001
+    er2_1_pop_er8
+    0xD290
     [er8] += er2,pop xr8
     hex 00 00 00 00
     er2 = 0xD290
@@ -479,7 +486,7 @@ lbl shapes
     0x0001
     0x0018
     0x0019
-    0x0000
+    0x0001
     hex 05 06
     0x0000
     0x0001
@@ -517,7 +524,7 @@ lbl ut_off
 
 align(2)
 lbl s_hud
-    "  00"
+    "  000"
     hex 00
 
 @section.ext at 0xe3d4
@@ -550,8 +557,8 @@ lbl place_loop
     0x0000
     er0 += er8,rt
     [er0] = r2,rt
-    er8 = 0xD290
-    er2 = 0x0001
+    er2_1_pop_er8
+    0xD290
     [er8] += er2,pop xr8
     hex 00 00 00 00
     er2 = 0xD290
@@ -581,8 +588,8 @@ lbl pd_real
     er0*=r2,er2=er0,er0+=er4,rt
     er2 = 0x0000
     [er0] = er2,rt
-    er8 = 0xD286
-    er2 = 0x0001
+    er2_1_pop_er8
+    0xD286
     [er8] += er2,pop xr8
     hex 00 00 00 00
     ea = 0xD2A0
@@ -595,52 +602,78 @@ lbl pd_real
     [ea+]=er2, [ea+]=er0,rt
     [ea+]=er2, [ea+]=er0,rt
     [ea+]=er2, [ea+]=er0,rt
+    xr0 = 0xD298, 0xD2A0
+    [er0] = er2,rt
+    xr0 = 0xD29A, 0x0001
+    [er0] = er2,rt
+    xr0 = 0xD29C, 0x0018
+    [er0] = er2,rt
+
+lbl scan_pass
+    setlr_pc
     xr0 = 0xD290, 0x0000
     [er0] = er2,rt
 
-lbl scan_row_loop
+lbl scan_outer
+    er2 = 0xD29C
+    er0 = [er2],r2=9,rt
+    er2 = er0,er0 = er2,pop er8,rt
+    hex 00 00
+    er0 = 0xD290
+    er0 = [er0],pop xr8,rt
+    hex 00 00 00 00
+    er4 = 0xD407
+    er0*=r2,er2=er0,er0+=er4,rt
+    er2 = er0,er0 = er2,pop er8,rt
+    hex 00 00
+    er0 = 0xD294
+    [er0] = er2,rt
     xr0 = 0xD292, 0x0000
     [er0] = er2,rt
 
-lbl scan_row_c
-    er2 = 0xD290
+lbl scan_inner
+    er2 = 0xD294
     er0 = [er2],r2=9,rt
-    er4 = 0xD407
-    er2 = 0x0018
-    er0*=r2,er2=er0,er0+=er4,rt
-    er8 = er0
-    er2 = 0xD292
-    er0 = [er2],r2=9,rt
-    er0 += er8,rt
     r0 = [er0]
     r1 = 0, rt
     er2 = 0x0020
     er0-er2_gt,r0=0|r0=1,rt
-    xr12 = adr(tbl_bl), adr(scan_row_next) - 2
+    xr12 = adr(tbl_bl), adr(scan_next_outer) - 2
     bl_br
-    adr(scan_row_next_c) - 2
+    adr(scan_next_inner) - 2
 
-lbl scan_row_next_c
+lbl scan_next_inner
     setlr_pc
-    er8 = 0xD292
-    er2 = 0x0001
+    er2 = 0xD29A
+    er0 = [er2],r2=9,rt
+    er2 = er0,er0 = er2,pop er8,rt
+    hex 00 00
+    er8 = 0xD294
+    [er8] += er2,pop xr8
+    hex 00 00 00 00
+    er2_1_pop_er8
+    0xD292
     [er8] += er2,pop xr8
     hex 00 00 00 00
     er2 = 0xD292
     er0 = [er2],r2=9,rt
     er2 = 0x0007
     er0-er2_gt,r0=0|r0=1,rt
-    xr12 = adr(tbl_bl), adr(scan_row_c) - 2
+    xr12 = adr(tbl_bl), adr(scan_inner) - 2
     bl_br
-    adr(mark_row_full) - 2
+    adr(scan_mark) - 2
 
-lbl mark_row_full
+lbl scan_mark
     setlr_pc
+    er2 = 0xD298
+    er0 = [er2],r2=9,rt
+    er8 = er0
     er2 = 0xD290
     er0 = [er2],r2=9,rt
-    er4 = 0xD2A0
+    er4 = 0x0000
     er2 = 0x0002
     er0*=r2,er2=er0,er0+=er4,rt
+    er0 += er8,rt
     er2 = 0x0001
     [er0] = er2,rt
     er8 = 0xD286
@@ -648,208 +681,151 @@ lbl mark_row_full
     [er8] += er2,pop xr8
     hex 00 00 00 00
 
-lbl scan_row_next
+lbl scan_next_outer
     setlr_pc
-    er8 = 0xD290
-    er2 = 0x0001
+    er2_1_pop_er8
+    0xD290
     [er8] += er2,pop xr8
     hex 00 00 00 00
     er2 = 0xD290
     er0 = [er2],r2=9,rt
     er2 = 0x0007
     er0-er2_gt,r0=0|r0=1,rt
-    xr12 = adr(tbl_bl), adr(scan_row_loop) - 2
+    xr12 = adr(tbl_bl), adr(scan_outer) - 2
     bl_br
-    adr(scan_col_init) - 2
+    adr(scan_sw) - 2
 
-lbl scan_col_init
+lbl scan_sw
     setlr_pc
-    xr0 = 0xD292, 0x0000
-    [er0] = er2,rt
-
-lbl scan_col_c
-    xr0 = 0xD290, 0x0000
-    [er0] = er2,rt
-
-lbl scan_col_r
-    er2 = 0xD290
+    er2 = 0xD29A
     er0 = [er2],r2=9,rt
-    er4 = 0xD407
-    er2 = 0x0018
-    er0*=r2,er2=er0,er0+=er4,rt
-    er8 = er0
-    er2 = 0xD292
-    er0 = [er2],r2=9,rt
-    er0 += er8,rt
-    r0 = [er0]
-    r1 = 0, rt
-    er2 = 0x0020
-    er0-er2_gt,r0=0|r0=1,rt
-    xr12 = adr(tbl_bl), adr(scan_col_next_c) - 2
-    bl_br
-    adr(scan_col_next_r) - 2
-
-lbl scan_col_next_r
-    setlr_pc
-    er8 = 0xD290
     er2 = 0x0001
-    [er8] += er2,pop xr8
-    hex 00 00 00 00
-    er2 = 0xD290
-    er0 = [er2],r2=9,rt
-    er2 = 0x0007
     er0-er2_gt,r0=0|r0=1,rt
-    xr12 = adr(tbl_bl), adr(scan_col_r) - 2
-    bl_br
-    adr(mark_col_full) - 2
-
-lbl mark_col_full
-    setlr_pc
-    er2 = 0xD292
-    er0 = [er2],r2=9,rt
-    er4 = 0xD2B0
-    er2 = 0x0002
-    er0*=r2,er2=er0,er0+=er4,rt
-    er2 = 0x0001
-    [er0] = er2,rt
-    er8 = 0xD286
-    er2 = 0x000A
-    [er8] += er2,pop xr8
-    hex 00 00 00 00
-
-lbl scan_col_next_c
-    setlr_pc
-    er8 = 0xD292
-    er2 = 0x0001
-    [er8] += er2,pop xr8
-    hex 00 00 00 00
-    er2 = 0xD292
-    er0 = [er2],r2=9,rt
-    er2 = 0x0007
-    er0-er2_gt,r0=0|r0=1,rt
-    xr12 = adr(tbl_bl), adr(scan_col_c) - 2
+    xr12 = adr(tbl_bl), adr(scan_set_col) - 2
     bl_br
     adr(clr_init) - 2
+    sp = er14, pop er14
+
+lbl scan_set_col
+    setlr_pc
+    xr0 = 0xD298, 0xD2B0
+    [er0] = er2,rt
+    xr0 = 0xD29A, 0x0018
+    [er0] = er2,rt
+    xr0 = 0xD29C, 0x0001
+    [er0] = er2,rt
+    er14 = adr(scan_pass) - 2
+    sp = er14, pop er14
 
 lbl clr_init
     setlr_pc
+    xr0 = 0xD298, 0xD2A0
+    [er0] = er2,rt
+    xr0 = 0xD29A, 0x0001
+    [er0] = er2,rt
+    xr0 = 0xD29C, 0x0018
+    [er0] = er2,rt
+
+lbl clr_pass
+    setlr_pc
     xr0 = 0xD290, 0x0000
     [er0] = er2,rt
 
-lbl clr_row_loop
+lbl clr_outer
+    er2 = 0xD298
+    er0 = [er2],r2=9,rt
+    er8 = er0
     er2 = 0xD290
     er0 = [er2],r2=9,rt
-    er4 = 0xD2A0
+    er4 = 0x0000
     er2 = 0x0002
     er0*=r2,er2=er0,er0+=er4,rt
+    er0 += er8,rt
     er0 = [er0],pop xr8,rt
     hex 00 00 00 00
     er2 = 0x0000
     er0-er2_gt,r0=0|r0=1,rt
-    xr12 = adr(tbl_bl), adr(clr_row_next) - 2
+    xr12 = adr(tbl_bl), adr(clr_next_outer) - 2
     bl_br
-    adr(clr_row_do) - 2
+    adr(clr_do) - 2
 
-lbl clr_row_do
+lbl clr_do
     setlr_pc
-    er2 = 0xD290
+    er2 = 0xD29C
     er0 = [er2],r2=9,rt
-    er4 = 0xD407
-    er2 = 0x0018
-    er0*=r2,er2=er0,er0+=er4,rt
-    er8 = 0x0001
-    er2 = 0x0020
-    [er0] = r2,rt
-    er0+=er8,rt
-    [er0] = r2,rt
-    er0+=er8,rt
-    [er0] = r2,rt
-    er0+=er8,rt
-    [er0] = r2,rt
-    er0+=er8,rt
-    [er0] = r2,rt
-    er0+=er8,rt
-    [er0] = r2,rt
-    er0+=er8,rt
-    [er0] = r2,rt
-    er0+=er8,rt
-    [er0] = r2,rt
-
-lbl clr_row_next
-    setlr_pc
-    er8 = 0xD290
-    er2 = 0x0001
-    [er8] += er2,pop xr8
+    er2 = er0,er0 = er2,pop er8,rt
+    hex 00 00
+    er0 = 0xD290
+    er0 = [er0],pop xr8,rt
     hex 00 00 00 00
-    er2 = 0xD290
-    er0 = [er2],r2=9,rt
-    er2 = 0x0007
-    er0-er2_gt,r0=0|r0=1,rt
-    xr12 = adr(tbl_bl), adr(clr_row_loop) - 2
-    bl_br
-    adr(clr_col_init) - 2
-
-lbl clr_col_init
-    setlr_pc
+    er4 = 0xD407
+    er0*=r2,er2=er0,er0+=er4,rt
+    er2 = er0,er0 = er2,pop er8,rt
+    hex 00 00
+    er0 = 0xD294
+    [er0] = er2,rt
     xr0 = 0xD292, 0x0000
     [er0] = er2,rt
 
-lbl clr_col_loop
-    er2 = 0xD292
+lbl clr_inner
+    er2 = 0xD294
     er0 = [er2],r2=9,rt
-    er4 = 0xD2B0
-    er2 = 0x0002
-    er0*=r2,er2=er0,er0+=er4,rt
-    er0 = [er0],pop xr8,rt
-    hex 00 00 00 00
-    er2 = 0x0000
-    er0-er2_gt,r0=0|r0=1,rt
-    xr12 = adr(tbl_bl), adr(clr_col_next) - 2
-    bl_br
-    adr(clr_col_do) - 2
-
-lbl clr_col_do
-    setlr_pc
-    xr0 = 0xD290, 0x0000
-    [er0] = er2,rt
-
-lbl clr_col_r
-    er2 = 0xD290
-    er0 = [er2],r2=9,rt
-    er4 = 0xD407
-    er2 = 0x0018
-    er0*=r2,er2=er0,er0+=er4,rt
-    er8 = er0
-    er2 = 0xD292
-    er0 = [er2],r2=9,rt
-    er0 += er8,rt
     er2 = 0x0020
     [er0] = r2,rt
-    er8 = 0xD290
-    er2 = 0x0001
+    er2 = 0xD29A
+    er0 = [er2],r2=9,rt
+    er2 = er0,er0 = er2,pop er8,rt
+    hex 00 00
+    er8 = 0xD294
     [er8] += er2,pop xr8
     hex 00 00 00 00
-    er2 = 0xD290
-    er0 = [er2],r2=9,rt
-    er2 = 0x0007
-    er0-er2_gt,r0=0|r0=1,rt
-    xr12 = adr(tbl_bl), adr(clr_col_r) - 2
-    bl_br
-    adr(clr_col_next) - 2
-
-lbl clr_col_next
-    setlr_pc
-    er8 = 0xD292
-    er2 = 0x0001
+    er2_1_pop_er8
+    0xD292
     [er8] += er2,pop xr8
     hex 00 00 00 00
     er2 = 0xD292
     er0 = [er2],r2=9,rt
     er2 = 0x0007
     er0-er2_gt,r0=0|r0=1,rt
-    xr12 = adr(tbl_bl), adr(clr_col_loop) - 2
+    xr12 = adr(tbl_bl), adr(clr_inner) - 2
+    bl_br
+    adr(clr_next_outer) - 2
+
+lbl clr_next_outer
+    setlr_pc
+    er2_1_pop_er8
+    0xD290
+    [er8] += er2,pop xr8
+    hex 00 00 00 00
+    er2 = 0xD290
+    er0 = [er2],r2=9,rt
+    er2 = 0x0007
+    er0-er2_gt,r0=0|r0=1,rt
+    xr12 = adr(tbl_bl), adr(clr_outer) - 2
+    bl_br
+    adr(clr_sw) - 2
+
+lbl clr_sw
+    setlr_pc
+    er2 = 0xD29A
+    er0 = [er2],r2=9,rt
+    er2 = 0x0001
+    er0-er2_gt,r0=0|r0=1,rt
+    xr12 = adr(tbl_bl), adr(clr_set_col) - 2
     bl_br
     adr(chk_refill) - 2
+    sp = er14, pop er14
+
+lbl clr_set_col
+    setlr_pc
+    xr0 = 0xD298, 0xD2B0
+    [er0] = er2,rt
+    xr0 = 0xD29A, 0x0018
+    [er0] = er2,rt
+    xr0 = 0xD29C, 0x0001
+    [er0] = er2,rt
+    er14 = adr(clr_pass) - 2
+    sp = er14, pop er14
 
 lbl chk_refill
     setlr_pc
@@ -886,6 +862,42 @@ lbl update_sel
     er2 = 0x003E
     [er0] = r2,rt
     er14 = adr(restore_redraw) - 2
+    sp = er14, pop er14
+
+lbl draw_lwall
+    setlr_pc
+    xr0 = 0xD294, 0xDDD8
+    [er0] = er2,rt
+    xr0 = 0xD290, 0x0000
+    [er0] = er2,rt
+lbl dlw_loop
+    er2 = 0xD294
+    er0 = [er2],r2=9,rt
+    er8 = er0
+    er2 = 0xC000
+    [er8] += er2,pop xr8
+    0x0006
+    0x0000
+    er0 += er8,rt
+    er8 = er0
+    er2 = 0x1800
+    [er8] += er2,pop xr8
+    0xD294
+    0x0000
+    er2 = 0x0018
+    [er8] += er2,pop xr8
+    hex 00 00 00 00
+    er2_1_pop_er8
+    0xD290
+    [er8] += er2,pop xr8
+    hex 00 00 00 00
+    er2 = 0xD290
+    er0 = [er2],r2=9,rt
+    er2 = 0x003F
+    er0-er2_gt,r0=0|r0=1,rt
+    xr12 = adr(tbl_bl), adr(dlw_loop) - 2
+    bl_br
+    adr(redraw_render) - 2
     sp = er14, pop er14
 
 @section.tail at 0xead8
@@ -990,8 +1002,8 @@ lbl ut_k
     0x0000
     er0 += er8,rt
     [er0] = r2,rt
-    er8 = 0xD292
-    er2 = 0x0001
+    er2_1_pop_er8
+    0xD292
     [er8] += er2,pop xr8
     hex 00 00 00 00
     er2 = 0xD292
@@ -1003,8 +1015,8 @@ lbl ut_k
     adr(ut_next) - 2
 lbl ut_next
     setlr_pc
-    er8 = 0xD290
-    er2 = 0x0001
+    er2_1_pop_er8
+    0xD290
     [er8] += er2,pop xr8
     hex 00 00 00 00
     er2 = 0xD290
@@ -1022,7 +1034,7 @@ lbl ghost_restore
     0xD400
     0x00C0
     0xD4C0
-    adr(redraw_render) - 0xc
+    adr(draw_lwall) - 0xc
     memcpy_auto_jump
 
 lbl ghost_draw
@@ -1050,11 +1062,3 @@ lbl gd_fail
     bl_br
     adr(redraw_print) - 2
     sp = er14, pop er14
-
-@section.launcher at 0xd180
-hex fd 24 30 30
-setlr_pc
-setsfr
-di, rt
-er14 = adr(start) - 2
-sp = er14, pop er14

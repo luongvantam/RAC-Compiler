@@ -76,6 +76,16 @@ export class SubscriptExpr extends ASTNode {
     }
 }
 
+export class SliceExpr extends ASTNode {
+    constructor(line, col, value, start = null, end = null, step = null) {
+        super(line, col);
+        this.value = value;
+        this.start = start;
+        this.end = end;
+        this.step = step;
+    }
+}
+
 export class ListLit extends ASTNode {
     constructor(line, col, elements = []) {
         super(line, col);

@@ -50,7 +50,7 @@ count                  # Recalls/evaluates count
     - `str <var> "<var_string>"` (declares string variable)
     - `str <var>` (recalls string variable value)
   - Arrays / Lists:
-    - `[<item>; <item>; ...]` (inline)
+    - `[<item>; <item>; ...]` (inline — use `;`, not `,`)
     - Multi-line block:
       ```
       [
@@ -84,7 +84,7 @@ var delta = dist.launcher
 
 ## 4. Aliases
 * **Syntax:**
-  - `<var/reg/gadget/label/...> as <new_name>`
+  - `<var/reg/gadget/label/...> as <new_name>` (only when there is no top-level `=` assignment on the line)
   - `@using <new_name> = <target>`
   - `@section.<old_name> [at <addr_org> backup <addr_backup>] as <new_name>`
   - `@set.<old_name> [at <addr_org> backup <addr_backup>] as <new_name>`
@@ -243,14 +243,29 @@ r1 = 0x5
   - `calc(<expression>)` (legacy alias, identical to writing `<expression>` directly)
   - `adr_arith <label1> <+/-> adr_arith <label2> ...`
   - `adr_arith [<offset1>] <label1> <+/-> adr_arith [<offset2>] <label2> ...`
+  - **Add/Subtract Byte-Width Rule** (when not assigned to a register):
+    - `+`: minimum byte width = `max(bytes(a), bytes(b))` (e.g., `0x01 + 0x0002` → `03 00`, `0x01 + 0x00000002` → `03 00 00 00`).
+    - `-`: minimum byte width = `min(bytes(a), bytes(b))` (e.g., `0x0005 - 0x01` → `04`, `0x00000005 - 0x01` → `04`).
+    - If the actual result does not fit in that width, it auto-expands to avoid silent truncation (e.g., `0x0200 - 0x01` → `ff 01`, `adr(target) - 0x02` → `2e d7`).
+  - **Indexing & Slicing:**
+    - Supports `[index]` and `[start:end]` / `[start:end:step]` (including `[:end]`, `[start:]`, `[:]`, negative indices, and negative steps).
+    - Works on `adr(...)[...]`, `eval(...)[...]` / `calc(...)[...]`, `(...)[...]`, variables (`int`, `adr`, strings `"..."`, `[1; 2; 3]` lists), returning functions, and byte-emitting functions without `return` (captures emitted bytes, including deferred expressions).
 
 ```
 var x = 0x1 + 0x2 * 0x3                   # Evaluates to 0x7
 er14 = $target + dist.main
 eval(0x1 + 0x2 * 0x3)                     # Legacy alias -> 0x7
+eval(a) + (b)                             # Normal compound expression
 calc(adr(label1) - adr(label2))
 adr_arith start - adr_arith end
 adr_arith [+4] start - adr_arith [-2] end
+
+0x01 + 0x0002                             # -> 03 00 (2 bytes)
+0x0005 - 0x01                             # -> 04 (1 byte)
+(0x123456)[0:2]                           # -> 56 34
+eval(adr(zero, 0x1234))[0]                # -> 34
+var s = "hello" ; s[0:3]                  # -> "hel"
+var arr = [1; 2; 3] ; arr[1]              # -> 02
 ```
 
 ## 14. Compile-Time Loops & Padding

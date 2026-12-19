@@ -1,4 +1,4 @@
-# RAC COMPILER
+# RAC COMPILER ( v3.0 官方正式版本 )
 
 _阅读其他语言版本: [English](README.md), [Tiếng Việt](README.vi.md)._
 
