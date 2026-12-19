@@ -169,6 +169,8 @@ pr_backup(<section>)
 
 # jump to label
 goto <label>            # it's `er14 = adr(<label>) - 0x02; sp = er14, pop er14`
+goto_er14 <label>       # jump using er14
+goto_er6 <label>        # jump using er6
 ```
 
 # call gadget

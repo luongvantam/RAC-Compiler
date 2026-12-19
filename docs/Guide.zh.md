@@ -36,10 +36,15 @@ count                  # 调用/求值 count
 
 ## 3. 数据类型与字符串处理
 * **语法:**
-  - 整数 / 十六进制: `<int(hex)>` (例如, `0x02`, `10`) 或 `hex <int(hex)>`
+  - 整数 / 十六进制 / 二进制:
+    - `<int(hex)>` (例如, `0x02`, `10`, `0b1010`) 或 `hex <int(hex)>`
+    - `bin <binary bits>` (大端序字节, 例如, `bin 1010_0101 0b00001111, 11110000`)
+    - 裸数字进制模式 (`@using`):
+      - `@using hex` — 行内的裸数字按十六进制字节解析 (例如, `00 d4 05 00`, `1e, 00`)
+      - `@using dec` — (默认) 裸数字序列按十进制解析 (例如, `10 20, 300`)
   - 字符串:
     - `"<string>"` (使用 `~` 表示空格, 例如 `"hello~world"`)
-    - `"<f-string>"` (例如 `"hello {name}"`)
+    - `"<f-string>"` (支持表达式插值, 例如 `"hello {name + 1}"`)
     - `'<token string>'` (为数学引擎保持结构完整)
     - `str "<string>"` (编译原始字符串)
     - `str <var> "<var_string>"` (声明字符串变量)
@@ -80,12 +85,14 @@ var delta = dist.launcher
 ## 4. 别名 (Aliases)
 * **语法:**
   - `<var/reg/gadget/label/...> as <new_name>`
+  - `@using <new_name> = <target>`
   - `@section.<old_name> [at <addr_org> backup <addr_backup>] as <new_name>`
   - `@set.<old_name> [at <addr_org> backup <addr_backup>] as <new_name>`
 
 ```
 er0 as tmp
-tmp = 0x1200                             # 编译为: er0 = 0x12
+@using idx = r0
+tmp = 0x1200                             # 编译为: er0 = 0x1200
 
 @section.init at 0x1000 backup 0x2000 as start
 ```
@@ -94,18 +101,21 @@ tmp = 0x1200                             # 编译为: er0 = 0x12
 * **语法:**
   - 声明:
     - `lbl <label>`
+    - `lbl <label> at <address>`
     - `<label>:`
   - 获取地址:
     - `adr(<label>)`
     - `adr(<label>, <offset>)`
     - `adr(<label>, <offset>, <base_addr>)`
     - `adr(<label>)[<index>]` (获取索引处的1个字节: [0] = 低字节, [1] = 高字节)
+    - `$<label>` (`adr(<label>)` 的简写, 例如, `$main`, `$loop + dist.main`, `$tbl[0]`)
     - `adr($)` (获取本行的当前地址)
     - `adr_of <label>`
     - `adr_of [<offset>] <label>`
     - `adr_of [<offset>][<base_addr>] <label>`
   - 跳转:
-    - `goto <label>` (扩展为: `er14 = adr(<label>, -2); sp = er14, pop er14`)
+    - `goto <label>` (扩展为: `er14 = adr(<label>) - 0x02; sp = er14, pop er14`)
+    - `goto_er14 <label>` / `goto_er6 <label>` (使用 `er14` 或 `er6` 跳转)
 
 ```
 lbl start
@@ -227,14 +237,17 @@ r1 = 0x5
 ```
 
 ## 13. 编译时求值与算术
-* **语法:**
-  - `eval(<expression>)`
-  - `calc(<expression>)`
+* **语法 (直接表达式 — 无需 `eval()` 或 `calc()`):**
+  - `<expression>` (例如, `a = 1 + 2`, `er14 = adr(ac) + 0x0e`, `$target + dist.main`)
+  - `eval(<expression>)` (旧版别名，与直接编写 `<expression>` 完全相同)
+  - `calc(<expression>)` (旧版别名，与直接编写 `<expression>` 完全相同)
   - `adr_arith <label1> <+/-> adr_arith <label2> ...`
   - `adr_arith [<offset1>] <label1> <+/-> adr_arith [<offset2>] <label2> ...`
 
 ```
-eval(0x1 + 0x2 * 0x3)                     # 求值为 0x7
+var x = 0x1 + 0x2 * 0x3                   # 求值为 0x7
+er14 = $target + dist.main
+eval(0x1 + 0x2 * 0x3)                     # 旧版别名 -> 0x7
 calc(adr(label1) - adr(label2))
 adr_arith start - adr_arith end
 adr_arith [+4] start - adr_arith [-2] end
@@ -285,6 +298,17 @@ eval(
     0x01 + 0x02
 )
 ```
+
+## 17. 自定义语法插件与安全限制
+* **自定义语法插件 API:**
+  - **Python** (`libcompiler/extensions.py`): `@syntax_rule("pattern {arg}")` 或 `register_syntax(keyword, parser_fn, mode="parser")`
+  - **JavaScript** (`libcompiler_js/main.js`): `registerSyntax("pattern {arg}", handler)` 或 `mode: "parser"`
+* **解释器安全限制 (Python & JS):**
+  - `MAX_EXPAND_BYTES = 1000` (用于 `fill()`, `align()`, `pad()`, `pad_abs()`, 和 `repeat` / `loop`)
+  - `MAX_OUTPUT_BYTES = 65536` (每段)
+  - `MAX_STEPS = 50000` (每段的语句/迭代次数)
+  - `MAX_CALL_DEPTH = 64` (用于函数、宏、别名和变量求值)
+  - `MAX_SHIFT = 64` (`<<`) 和 `MAX_EXPONENT = 64` (`**`)
 
 ---
 

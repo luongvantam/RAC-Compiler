@@ -36,10 +36,15 @@ count                  # Gọi/đánh giá biến count
 
 ## 3. Kiểu dữ liệu & Chuỗi ký tự (Data Types & Strings)
 * **Cú pháp:**
-  - Số nguyên / Hex: `<int(hex)>` (ví dụ: `0x02`, `10`) hoặc `hex <int(hex)>`
+  - Số nguyên / Hex / Nhị phân:
+    - `<int(hex)>` (ví dụ: `0x02`, `10`, `0b1010`) hoặc `hex <int(hex)>`
+    - `bin <binary bits>` (byte theo thứ tự big-endian, ví dụ: `bin 1010_0101 0b00001111, 11110000`)
+    - Chế độ cơ số cho chuỗi số trần (`@using`):
+      - `@using hex` — các số trần trên một dòng được phân tích là byte hex (ví dụ: `00 d4 05 00`, `1e, 00`)
+      - `@using dec` — (mặc định) chuỗi số trần là hệ thập phân (ví dụ: `10 20, 300`)
   - Chuỗi ký tự:
     - `"<chuỗi>"` (ký tự khoảng trắng thay bằng dấu ngã `~`, ví dụ: `"Xin~chào"`)
-    - `"<chuỗi_f>"` (nội suy biến, ví dụ: `"hello {name}"`)
+    - `"<chuỗi_f>"` (hỗ trợ biểu thức nội suy, ví dụ: `"hello {name + 1}"`)
     - `'<chuỗi_token>'` (giữ nguyên cấu trúc phục vụ phân tích toán học/macro)
     - `str "<chuỗi>"` (biên dịch chuỗi thô)
     - `str <biến> "<chuỗi>"` (khai báo biến chuỗi)
@@ -80,12 +85,14 @@ var delta = dist.launcher
 ## 4. Bí danh (Aliases)
 * **Cú pháp:**
   - `<var/reg/gadget/label/...> as <tên_mới>`
+  - `@using <tên_mới> = <target>`
   - `@section.<tên_cũ> [at <gốc> backup <sao_lưu>] as <tên_mới>`
   - `@set.<tên_cũ> [at <gốc> backup <sao_lưu>] as <tên_mới>`
 
 ```
 er0 as tmp
-tmp = 0x12000                            # Dịch thành: er0 = 0x12
+@using idx = r0
+tmp = 0x1200                             # Dịch thành: er0 = 0x1200
 
 @section.init at 0x1000 backup 0x2000 as start
 ```
@@ -94,18 +101,21 @@ tmp = 0x12000                            # Dịch thành: er0 = 0x12
 * **Cú pháp:**
   - Khai báo nhãn:
     - `lbl <label>`
+    - `lbl <label> at <address>`
     - `<label>:`
   - Lấy địa chỉ nhãn:
     - `adr(<label>)`
     - `adr(<label>, <offset>)`
     - `adr(<label>, <offset>, <base_addr>)`
     - `adr(<label>)[<index>]` (lấy 1 byte tại vị trí index: [0] = byte thấp, [1] = byte cao)
+    - `$<label>` (viết tắt của `adr(<label>)`, ví dụ: `$main`, `$loop + dist.main`, `$tbl[0]`)
     - `adr($)` (địa chỉ hiện tại của dòng này)
     - `adr_of <label>`
     - `adr_of [<offset>] <label>`
     - `adr_of [<offset>][<base_addr>] <label>`
   - Nhảy không điều kiện:
-    - `goto <label>` (dịch thành: `er14 = adr(<label>, -2); sp = er14, pop er14`)
+    - `goto <label>` (dịch thành: `er14 = adr(<label>) - 0x02; sp = er14, pop er14`)
+    - `goto_er14 <label>` / `goto_er6 <label>` (nhảy dùng thanh ghi `er14` hoặc `er6`)
 
 ```
 lbl start
@@ -227,14 +237,17 @@ r1 = 0x5
 ```
 
 ## 13. Phép toán thời gian biên dịch (Evaluation)
-* **Cú pháp:**
-  - `eval(<biểu_thức>)`
-  - `calc(<biểu_thức>)`
+* **Cú pháp (biểu thức trực tiếp — không cần `eval()` hay `calc()`):**
+  - `<biểu_thức>` (ví dụ: `a = 1 + 2`, `er14 = adr(ac) + 0x0e`, `$target + dist.main`)
+  - `eval(<biểu_thức>)` (alias cũ, tương đương viết trực tiếp `<biểu_thức>`)
+  - `calc(<biểu_thức>)` (alias cũ, tương đương viết trực tiếp `<biểu_thức>`)
   - `adr_arith <nhãn_1> <+/-> adr_arith <nhãn_2> ...`
   - `adr_arith [<offset_1>] <nhãn_1> <+/-> adr_arith [<offset_2>] <nhãn_2> ...`
 
 ```
-eval(0x1 + 0x2 * 0x3)                     # Kết quả: 0x7
+var x = 0x1 + 0x2 * 0x3                   # Kết quả: 0x7
+er14 = $target + dist.main
+eval(0x1 + 0x2 * 0x3)                     # Alias cũ -> 0x7
 calc(adr(label1) - adr(label2))
 adr_arith start - adr_arith end
 adr_arith [+4] start - adr_arith [-2] end
@@ -285,6 +298,17 @@ eval(
     0x01 + 0x02
 )
 ```
+
+## 17. Plugin cú pháp tùy chỉnh & Giới hạn an toàn
+* **API Plugin cú pháp tùy chỉnh:**
+  - **Python** (`libcompiler/extensions.py`): `@syntax_rule("pattern {arg}")` hoặc `register_syntax(keyword, parser_fn, mode="parser")`
+  - **JavaScript** (`libcompiler_js/main.js`): `registerSyntax("pattern {arg}", handler)` hoặc `mode: "parser"`
+* **Giới hạn an toàn của trình thông dịch (Python & JS):**
+  - `MAX_EXPAND_BYTES = 1000` cho `fill()`, `align()`, `pad()`, `pad_abs()`, và `repeat` / `loop`
+  - `MAX_OUTPUT_BYTES = 65536` mỗi section
+  - `MAX_STEPS = 50000` câu lệnh/vòng lặp mỗi section
+  - `MAX_CALL_DEPTH = 64` cho hàm, macro, alias và đánh giá biến
+  - `MAX_SHIFT = 64` (`<<`) và `MAX_EXPONENT = 64` (`**`)
 
 ---
 
