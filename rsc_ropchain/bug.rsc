@@ -1,10 +1,4 @@
 @section.main at 0xd730 backup 0xe9e0
-func calle(gg, end) {
-    return (gg + 0x00300000) + end * 0x1000000
-}
 
-calle(0x12345, 0xfe)
-
-a = [0x1; 0x2; 0x3]
-
-a[1]
+lbl hello
+    xr12 = adr(hello), adr_of [-2] hello

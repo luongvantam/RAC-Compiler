@@ -2,7 +2,7 @@
   "rules": [
     {
       "id": "directive",
-      "regex": "^\\s*(@(?:set|section)\\.[a-zA-Z0-9_]+|@(?:build|python)\\b)",
+      "regex": "^\\s*(@(?:set|section)\\.[a-zA-Z0-9_]+|@(?:build|python|using)\\b)",
       "flags_js": "m",
       "group": 1
     },
@@ -20,7 +20,7 @@
     },
     {
       "id": "keyword",
-      "regex": "\\b(call|goto|goto_er14|goto_er6|eval|org|backup|pr_length|calc|return|hex|py|adr_of|adr_arith|at|as|in|and|or|not)\\b"
+      "regex": "\\b(call|goto|goto_er14|goto_er6|eval|org|backup|pr_length|calc|return|hex|bin|dec|decimal|py|adr_of|adr_arith|at|as|in|and|or|not)\\b"
     },
     {
       "id": "distance_helper",
@@ -28,7 +28,7 @@
     },
     {
       "id": "builtin",
-      "regex": "\\b(adr|adr_of|adr_arith|eval|calc|sizeof|pr_length|fill|align|pad|pad_abs|pr_org|pr_backup)\\b"
+      "regex": "\\b(adr|adr_of|adr_arith|eval|calc|sizeof|homeof|pr_length|fill|align|pad|pad_abs|pr_org|pr_backup)\\b"
     },
     {
       "id": "python_func",
@@ -71,14 +71,28 @@
       "group": 2
     },
     {
+      "id": "label_shorthand",
+      "regex": "\\$([a-zA-Z_][a-zA-Z0-9_]*)\\b",
+      "group": 1
+    },
+    {
       "id": "register",
-      "regex": "\\b([erxqr]{1,2}[0-9]{1,2}|sp|pc|ea)\\b",
+      "regex": "\\b((?:er|xr|qr|r)[0-9]{1,2}|sp|pc|ea|lr)\\b",
       "flags_js": "i",
       "flags_py": "IGNORECASE"
     },
     {
       "id": "constant",
       "regex": "\\b(KEY_[A-Z0-9_]+)\\b"
+    },
+    {
+      "id": "boolean",
+      "regex": "\\b(true|false)\\b"
+    },
+    {
+      "id": "number_bin_array",
+      "regex": "(\\bbin\\s+)((?:(?:0b)?[01_]+[\\s,]*)+)",
+      "group": 2
     },
     {
       "id": "number_hex_array",
@@ -90,6 +104,10 @@
       "regex": "\\b(0x[0-9a-fA-F]+)\\b"
     },
     {
+      "id": "number_bin",
+      "regex": "\\b(0b[01_]+)\\b"
+    },
+    {
       "id": "number_hex_byte",
       "regex": "\\b([0-9a-fA-F]{2})\\b"
     },
@@ -99,7 +117,7 @@
     },
     {
       "id": "operator",
-      "regex": "(==|!=|<=|>=|[=+\\-*/%<>])"
+      "regex": "(=>|\\*\\*|//|<<|>>|==|!=|<=|>=|[=+\\-*/%<>&|^~])"
     },
     {
       "id": "punctuation",

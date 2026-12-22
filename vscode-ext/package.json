@@ -2,7 +2,7 @@
     "name": "rac-compiler",
     "displayName": "RAC Compiler",
     "description": "Language support, build, and run integration for RAC Compiler",
-    "version": "0.0.2",
+    "version": "0.1.0",
     "publisher": "luongvantam",
     "engines": {
         "vscode": "^1.80.0"
@@ -52,6 +52,21 @@
                 "command": "rsc.debug",
                 "title": "RSC: Run & Debug",
                 "icon": "$(debug-alt)"
+            },
+            {
+                "command": "rsc.profile",
+                "title": "RSC: Profile Sizes & Memory",
+                "icon": "$(graph)"
+            },
+            {
+                "command": "rsc.openEmulator",
+                "title": "RSC: Open CasioEmuLite Simulator",
+                "icon": "$(vm)"
+            },
+            {
+                "command": "rsc.syncSkill",
+                "title": "RSC: Sync AI Skill (rsc-coding) to Workspace",
+                "icon": "$(sparkle)"
             }
         ],
         "configuration": {
@@ -62,6 +77,11 @@
                     "type": "string",
                     "default": "",
                     "description": "Absolute path to the RAC-Compiler directory (where rac.py is located). Leave empty to attempt auto-detection from workspace."
+                },
+                "racCompiler.romPath": {
+                    "type": "string",
+                    "default": "",
+                    "description": "Optional path to 580vnx rom.bin for the bundled CasioEmuLite simulator."
                 }
             }
         },

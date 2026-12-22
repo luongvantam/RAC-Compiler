@@ -39,3 +39,16 @@ pr_backup()
 line.gadgets
 bin
 @using
+homeof(
+emu.inj
+emu.inj_file
+emu.inj_var
+emu.inj_adr
+emu.inj_addr
+line.bytes
+output.file
+output.file_name
+dec
+decimal
+true
+false

@@ -13,6 +13,5 @@ dataset_train.jsonl
 tools/
 web-app/
 .agents/
-.playwright-mcp/
-docs/ai-skill/
-docs/superpowers/
+
+vscode-ext/

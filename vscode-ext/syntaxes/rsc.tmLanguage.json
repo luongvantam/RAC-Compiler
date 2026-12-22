@@ -33,6 +33,9 @@
             "include": "#hexstream"
         },
         {
+            "include": "#binstream"
+        },
+        {
             "include": "#numbers"
         },
         {
@@ -115,7 +118,7 @@
         "directives": {
             "patterns": [
                 {
-                    "match": "^\\s*(@build|@python)\\b",
+                    "match": "^\\s*(@build|@python|@using)\\b",
                     "captures": {
                         "1": {
                             "name": "keyword.control.directive.rsc"
@@ -137,7 +140,7 @@
                     }
                 },
                 {
-                    "match": "\\b(emu\\.inj_file|emu\\.inj_var|emu\\.inj_addr|emu\\.inj_adr|emu\\.inj|line\\.bytes|output\\.file_name|output\\.file)\\b",
+                    "match": "\\b(emu\\.inj_file|emu\\.inj_var|emu\\.inj_addr|emu\\.inj_adr|emu\\.inj|line\\.bytes|line\\.gadgets|output\\.file_name|output\\.file)\\b",
                     "name": "support.variable.rsc"
                 }
             ]
@@ -154,7 +157,11 @@
                 },
                 {
                     "name": "entity.name.label.reference.rsc",
-                    "match": "(?<=\\bgoto\\s)[A-Za-z_][A-Za-z0-9_]*"
+                    "match": "(?<=\\b(?:goto|goto_er14|goto_er6)\\s)[A-Za-z_][A-Za-z0-9_]*"
+                },
+                {
+                    "name": "entity.name.label.reference.rsc",
+                    "match": "\\$[A-Za-z_][A-Za-z0-9_]*\\b"
                 }
             ]
         },
@@ -174,7 +181,7 @@
                 },
                 {
                     "name": "support.function.builtin.rsc",
-                    "match": "\\b(adr|adr_of|adr_arith|eval|calc|sizeof|pr_length|fill|align|pad|pad_abs|pr_org|pr_backup)\\b"
+                    "match": "\\b(adr|adr_of|adr_arith|eval|calc|sizeof|homeof|pr_length|fill|align|pad|pad_abs|pr_org|pr_backup)\\b"
                 }
             ]
         },
@@ -186,11 +193,15 @@
                 },
                 {
                     "name": "keyword.control.rsc",
-                    "match": "\\b(call|goto|return|at|as|org|backup|goto_er14|goto_er6)\\b"
+                    "match": "\\b(call|goto|return|at|as|org|backup|goto_er14|goto_er6|bin|dec|decimal)\\b"
                 },
                 {
                     "name": "keyword.operator.word.rsc",
                     "match": "\\b(in|and|or|not)\\b"
+                },
+                {
+                    "name": "constant.language.boolean.rsc",
+                    "match": "\\b(true|false)\\b"
                 }
             ]
         },
@@ -198,7 +209,7 @@
             "patterns": [
                 {
                     "name": "variable.other.register.rsc",
-                    "match": "\\b((er|xr|qr|r)[0-9]{1,2}|sp|pc|ea)\\b",
+                    "match": "\\b((er|xr|qr|r)[0-9]{1,2}|sp|pc|ea|lr)\\b",
                     "flags": "i"
                 }
             ]
@@ -222,11 +233,34 @@
                 }
             ]
         },
+        "binstream": {
+            "patterns": [
+                {
+                    "begin": "\\bbin\\b",
+                    "beginCaptures": {
+                        "0": {
+                            "name": "keyword.control.bin.rsc"
+                        }
+                    },
+                    "end": "$",
+                    "patterns": [
+                        {
+                            "name": "constant.numeric.binary.rsc",
+                            "match": "\\b(?:0b)?[01_]+\\b"
+                        }
+                    ]
+                }
+            ]
+        },
         "numbers": {
             "patterns": [
                 {
                     "name": "constant.numeric.hex.rsc",
                     "match": "\\b0x[0-9A-Fa-f]+\\b"
+                },
+                {
+                    "name": "constant.numeric.binary.rsc",
+                    "match": "\\b0b[01_]+\\b"
                 },
                 {
                     "name": "constant.numeric.decimal.rsc",
@@ -246,7 +280,7 @@
             "patterns": [
                 {
                     "name": "keyword.operator.rsc",
-                    "match": "=|\\+|\\-|\\*|\\/|%|==|!=|<=|>=|<|>"
+                    "match": "=>|\\*\\*|//|<<|>>|==|!=|<=|>=|[=+\\-*/%<>&|^~]"
                 }
             ]
         },
