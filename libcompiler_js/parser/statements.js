@@ -76,6 +76,10 @@ export class Parser {
         while (true) {
             const tok = this._peek();
             if (tok.type === "EOF") break;
+            if (tok.type === "NEWLINE" && (paren > 0 || brace > 0 || bracket > 0)) {
+                this._advance();
+                continue;
+            }
             if (paren === 0 && brace === 0 && bracket === 0) {
                 if (tok.type === "NEWLINE" || tok.type === "SEMI") {
                     this._advance();

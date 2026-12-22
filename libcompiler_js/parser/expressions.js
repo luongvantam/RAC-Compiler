@@ -167,7 +167,7 @@ export class ExprParser {
             if (!this.atEnd() && this.peek().type !== "RBRACKET") {
                 while (true) {
                     elts.push(this.parseExpr(0));
-                    if (!this.atEnd() && this.peek().type === "COMMA") {
+                    if (!this.atEnd() && (this.peek().type === "COMMA" || this.peek().type === "SEMI")) {
                         this.advance();
                     } else break;
                 }

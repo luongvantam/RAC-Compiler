@@ -172,7 +172,7 @@ class _ExprParser:
             if not self.at_end() and self.peek().type != "RBRACKET":
                 while True:
                     elts.append(self.parse_expr(0))
-                    if not self.at_end() and self.peek().type == "COMMA":
+                    if not self.at_end() and self.peek().type in ("COMMA", "SEMI"):
                         self.advance()
                     else:
                         break

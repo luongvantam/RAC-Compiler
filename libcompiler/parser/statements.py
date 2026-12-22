@@ -85,6 +85,9 @@ class Parser:
             tok = self._peek()
             if tok.type == "EOF":
                 break
+            if tok.type == "NEWLINE" and (paren > 0 or brace > 0 or bracket > 0):
+                self._advance()
+                continue
             if paren == 0 and brace == 0 and bracket == 0:
                 if tok.type in ("NEWLINE", "SEMI"):
                     self._advance()
