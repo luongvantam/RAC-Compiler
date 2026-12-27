@@ -1,3 +1,5 @@
 emu.inj = false
 output.file = false
 line.bytes = 16
+line.quickcpy = true
+output.guide = true

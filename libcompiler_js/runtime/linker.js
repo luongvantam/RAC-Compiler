@@ -163,7 +163,11 @@ export class LinkerMixin {
             this.ctx.global_labels[symName] = absAddr;
             this.ctx.label_sections[symName] = this.ctx.current_section_name;
             if (isFinalPass) {
-                utils.note(`Label ${symName} is at address 0x${absAddr.toString(16)}\n`);
+                let note = `Label ${symName} is at address 0x${absAddr.toString(16)}\n`;
+                if (this.ctx.backup_address !== undefined && this.ctx.backup_address !== null) {
+                    note = `Label ${symName} is at address 0x${absAddr.toString(16)} | 0x${(this.ctx.backup_address + symOffset).toString(16)}\n`;
+                }
+                utils.note(note);
             }
         }
 

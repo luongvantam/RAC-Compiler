@@ -10,7 +10,7 @@
 203D6		smart_strcat
 203B8		smart_strlen
 2086C		basen_base_print
-23DCC		smallprint
+23DCC		smallprint; small_print
 08F7C		line_print.col_0
 08F7E		line_print
 23DC6		printline
@@ -76,6 +76,8 @@
 091FC		pixel_draw
 091E2		pixel_draw_black
 090D2		draw_glyph
+09834       draw_rect_black; draw_rect
+09826       draw_rect_white
 2EDC8		line_print__call__
 0996C		str_decompress_print_call
 099C2		str_decompress_print_call1

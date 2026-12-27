@@ -20,6 +20,7 @@
 1939E	sp = er4,sp += 32H,pop xr4,pop qr8
 0ac34	er14 = sp,rt
 0a8a8	nop
+23f84   pop qr8,pop qr0
 
 # Some POP gadgets:
 1ec0c	pop ea
@@ -120,6 +121,7 @@
 208E8	er0 = ea,rt
 140E4   er0 = er6,er2 = er12
 143da   r2 = 3, rt
+09C28   er0 = 0
 
 # Some ST gadgets:
 16d9a	[er2] = er0,r2 = 0,pop er4,rt

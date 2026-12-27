@@ -95,7 +95,7 @@ def main():
     if build_config and hbc:
         f = io.StringIO()
         with contextlib.redirect_stdout(f): results = engine.process_program(args, program, overflow_sp)
-        hbc.handle_build_output(build_config, results, f.getvalue(), safe_mode=args.safe)
+        hbc.handle_build_output(build_config, results, f.getvalue(), safe_mode=args.safe, input_file=getattr(args, "input_file", None), model=getattr(args, "model", None))
     else: 
         engine.process_program(args, program, overflow_sp)
 

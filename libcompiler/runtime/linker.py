@@ -169,7 +169,10 @@ class LinkerMixin:
             self.ctx.global_labels[sym_name] = abs_addr
             self.ctx.label_sections[sym_name] = self.ctx.current_section_name
             if is_final_pass:
-                utils.note(t("note_label_var0_is_at_52b0", var0=sym_name, var1=hex(abs_addr)))
+                note = t("note_label_var0_is_at_52b0", var0=sym_name, var1=hex(abs_addr))
+                if self.ctx.backup_address is not None:
+                    note = f"{note.rstrip()} | {hex(self.ctx.backup_address + sym_offset)}\n"
+                utils.note(note)
 
         active_section = self.ctx.current_section_name
         if active_section:

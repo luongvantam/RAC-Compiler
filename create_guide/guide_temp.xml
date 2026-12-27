@@ -1,0 +1,23 @@
+# <file/> for <model/>
+
+<if sections == 1>
+## <s1.name/> (<if s1.backup>Backup <s1.backup_HEX/>, </if>Org <s1.org_HEX/>, <s1.size/> bytes / <s1.size_hex/>):
+```
+<s1.raw/>
+```
+<else/>
+<for_sections>
+## <s.index/>. <s.name/> (<if s.backup>Backup <s.backup_HEX/>, </if>Org <s.org_HEX/>, <s.size/> bytes / <s.size_hex/>):
+```
+<s.raw/>
+```
+</for_sections>
+</if>
+
+## Cách dùng:
+- ...
+
+## Note:
+- Tổng số section: <sections/>
+- Tổng dung lượng: <total/> bytes (<total_hex/>)
+<for_sections backup="true" sep="\n">- `<s.name/>`: org `<s.org_HEX/>` -> `<s.org_end/>` | backup `<s.backup_HEX/>` -> `<s.backup_end/>`</for_sections>
