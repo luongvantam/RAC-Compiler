@@ -61,6 +61,12 @@ The project now includes 2 Integrated Development Environments (IDEs):
   - Run `web.bat` on Windows or `./web.sh` on Linux/macOS.
   - Open your browser and navigate to the address shown in the terminal (usually `http://localhost:8000`).
 
+### II. DOCUMENTATION & GUIDES
+
+- **Full Guide:** [English](docs/Guide.md) | [Tiếng Việt](docs/Guide.vi.md) | [中文](docs/Guide.zh.md)
+- **Syntax Reference:** [docs/Syntax.md](docs/Syntax.md)
+- **Guide Output & `@build` Templates:** [guides/README.md](guides/README.md)
+
 ---
 
 **Document Maintainer:** `luongvantam`

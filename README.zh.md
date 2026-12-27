@@ -61,6 +61,12 @@ chmod +x run.sh
   - 在 Windows 上运行 `web.bat` 或在 Linux/macOS 上运行 `./web.sh`。
   - 打开浏览器并导航到终端中显示的地址（通常是 `http://localhost:8000`）。
 
+### II. 文档与指南
+
+- **完整指南:** [English](docs/Guide.md) | [Tiếng Việt](docs/Guide.vi.md) | [中文](docs/Guide.zh.md)
+- **语法参考:** [docs/Syntax.md](docs/Syntax.md)
+- **Guide 输出与 `@build` 模板:** [guides/README.md](guides/README.md)
+
 ---
 
 **文档维护者:** `luongvantam`

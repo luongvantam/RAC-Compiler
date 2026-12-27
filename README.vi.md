@@ -61,6 +61,12 @@ Dự án hiện có 2 môi trường phát triển tích hợp (IDE):
   - Chạy `web.bat` trên Windows hoặc `./web.sh` trên Linux/macOS.
   - Mở trình duyệt và truy cập địa chỉ hiển thị trong terminal (thường là `http://localhost:8000`).
 
+### II. TÀI LIỆU & HƯỚNG DẪN
+
+- **Hướng dẫn đầy đủ:** [English](docs/Guide.md) | [Tiếng Việt](docs/Guide.vi.md) | [中文](docs/Guide.zh.md)
+- **Tham khảo cú pháp:** [docs/Syntax.md](docs/Syntax.md)
+- **Xuất Guide & Template `@build`:** [guides/README.md](guides/README.md)
+
 ---
 
 **Người bảo trì tài liệu:** `luongvantam`
