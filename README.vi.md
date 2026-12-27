@@ -65,7 +65,7 @@ Dự án hiện có 2 môi trường phát triển tích hợp (IDE):
 
 - **Hướng dẫn đầy đủ:** [English](docs/Guide.md) | [Tiếng Việt](docs/Guide.vi.md) | [中文](docs/Guide.zh.md)
 - **Tham khảo cú pháp:** [docs/Syntax.md](docs/Syntax.md)
-- **Xuất Guide & Template `@build`:** [guides/README.md](guides/README.md)
+- **Xuất Guide & Template `@build`:** [create_guide/README.md](create_guide/README.md)
 
 ---
 

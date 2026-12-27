@@ -65,7 +65,7 @@ The project now includes 2 Integrated Development Environments (IDEs):
 
 - **Full Guide:** [English](docs/Guide.md) | [Tiếng Việt](docs/Guide.vi.md) | [中文](docs/Guide.zh.md)
 - **Syntax Reference:** [docs/Syntax.md](docs/Syntax.md)
-- **Guide Output & `@build` Templates:** [guides/README.md](guides/README.md)
+- **Guide Output & `@build` Templates:** [create_guide/README.md](create_guide/README.md)
 
 ---
 

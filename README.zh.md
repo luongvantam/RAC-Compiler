@@ -65,7 +65,7 @@ chmod +x run.sh
 
 - **完整指南:** [English](docs/Guide.md) | [Tiếng Việt](docs/Guide.vi.md) | [中文](docs/Guide.zh.md)
 - **语法参考:** [docs/Syntax.md](docs/Syntax.md)
-- **Guide 输出与 `@build` 模板:** [guides/README.md](guides/README.md)
+- **Guide 输出与 `@build` 模板:** [create_guide/README.md](create_guide/README.md)
 
 ---
 
