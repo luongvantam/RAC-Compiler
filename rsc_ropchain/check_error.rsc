@@ -1,3 +1,0 @@
-var a = True
-
-a

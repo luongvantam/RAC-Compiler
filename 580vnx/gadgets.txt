@@ -276,3 +276,4 @@
 0A052	BL zero_KO
 28AC2	BL line_draw
 09AD4	BL render.ddd4
+0e4a8   BL memzero

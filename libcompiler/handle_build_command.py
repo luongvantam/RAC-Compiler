@@ -21,7 +21,7 @@ def parse_build_block(raw_content, safe_mode=False):
     text = "\n".join(raw_content)
     if m := re.search(r'@build\s*\{([^}]*)\}', text, re.DOTALL):
         _parse_config_lines(m.group(1).replace("\n", ";").split(";"), cfg)
-        text = text[:m.start()] + text[m.end():]
+        text = text[:m.start()] + ("\n" * m.group(0).count("\n")) + text[m.end():]
         
     if 'line.gadgets' in cfg:
         from libcompiler import loader
@@ -32,15 +32,16 @@ def parse_build_block(raw_content, safe_mode=False):
         
     return cfg, text.splitlines()
 
-def _format_toks(toks, lb, quickcpy):
+def _format_toks(toks, lb, quickcpy, pad_quickcpy=True):
     if not (isinstance(lb, int) and lb > 0):
         return [" ".join(toks)] if toks else []
-    if quickcpy and toks:
+    use_qc = quickcpy and pad_quickcpy
+    if use_qc and toks:
         block = lb * 6
         if rem := len(toks) % block:
             toks = toks + ["00"] * (block - rem)
     chunks = [" ".join(toks[i:i+lb]) for i in range(0, len(toks), lb)]
-    if quickcpy:
+    if use_qc:
         out = []
         for idx, chunk in enumerate(chunks):
             if idx > 0 and idx % 6 == 0:
@@ -119,7 +120,7 @@ def _render_guide(template, results, stdout_str, lb, quickcpy, full_out, model=N
     for idx, (name, addr, b) in enumerate(results, 1):
         org_e, bk_s, bk_e = backups.get(addr, (addr + len(b), None, None))
         toks = [f"{x:02x}" if isinstance(x, int) else str(x) for x in b]
-        raw_fmt = "\n".join(_format_toks(toks, lb, quickcpy))
+        raw_fmt = "\n".join(_format_toks(toks, lb, quickcpy, pad_quickcpy=(addr != 0xd180)))
         raw_plain = " ".join(toks)
         sec_vals = {
             "index": str(idx),
@@ -196,15 +197,18 @@ def handle_build_output(cfg, results, stdout_str, safe_mode=False, input_file=No
     quickcpy = bool(cfg.get("line.quickcpy"))
     fmt_lines, lb = [], (16 if quickcpy else cfg.get("line.bytes"))
 
+    cur_addr = None
     for ln in stdout_str.splitlines():
+        if m := re.match(r"===\s*(0x[0-9a-fA-F]+)\s*->", ln):
+            cur_addr = int(m.group(1), 16)
         if isinstance(lb, int) and lb > 0:
             if ":" in ln and not ln.startswith("Address"):
                 addr, b_str = ln.split(":", 1)
                 fmt_lines.append(addr.strip() + ":")
-                fmt_lines.extend(_format_toks(b_str.split(), lb, quickcpy))
+                fmt_lines.extend(_format_toks(b_str.split(), lb, quickcpy, pad_quickcpy=(cur_addr != 0xd180)))
                 continue
             elif not ln.startswith("=") and ln.strip() and all(len(c) <= 6 for c in ln.split()):
-                fmt_lines.extend(_format_toks(ln.split(), lb, quickcpy))
+                fmt_lines.extend(_format_toks(ln.split(), lb, quickcpy, pad_quickcpy=(cur_addr != 0xd180)))
                 continue
         fmt_lines.append(ln)
 

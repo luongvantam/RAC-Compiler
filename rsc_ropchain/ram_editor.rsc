@@ -1,9 +1,3 @@
-@build {
-    emu.inj = true
-    emu.inj_file = "/Users/luongtoi/Documents/CasioEmuMsvc.app/Contents/MacOS/hc-inj.txt"
-    emu.inj_adr[main] = 0xe9e0
-}
-
 # Casio fx-580VN X — RAM Editor (8 rows x 8 bytes/page, tiny font 0x08)
 # Only 2 sections: @section.main (injected via 0xE9E0) + @section.launcher @ 0xD180
 # Instant zero-push wait_rel/wait_press loop via 0x0A172 + getkey (0x2F5E8):
