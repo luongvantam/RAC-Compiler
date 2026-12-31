@@ -1,6 +1,6 @@
 """Expression parser (Pratt + postfix) and token helpers for RAC."""
 
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 from libcompiler.core import ast_nodes as ast
 from libcompiler.core import utils
 from libcompiler.core.lexer import Token
@@ -83,9 +83,10 @@ def tokens_to_raw_text(tokens: List[Token]) -> str:
 
 
 class _ExprParser:
-    def __init__(self, tokens: List[Token], source_lines: Dict[int, str]):
+    def __init__(self, tokens: List[Token], source_lines: Dict[int, str], commands: Optional[Dict[str, Any]] = None):
         self.tokens = tokens
         self.source_lines = source_lines
+        self.commands = commands or {}
         self.pos = 0
 
     def at_end(self) -> bool:
@@ -161,11 +162,38 @@ class _ExprParser:
         if tok.type == "LPAREN":
             if not self.at_end() and self.peek().type == "RPAREN":
                 raise self._error("Empty parentheses '()' in expression", tok)
-            expr = self.parse_expr(0)
-            if self.at_end() or self.peek().type != "RPAREN":
-                raise self._error("Unmatched '(' in expression", tok)
-            self.advance()
-            return self._parse_postfix(expr)
+            start_pos = self.pos
+            try:
+                expr = self.parse_expr(0)
+                if self.at_end() or self.peek().type != "RPAREN":
+                    raise self._error("Unmatched '(' in expression", tok)
+                self.advance()
+                return self._parse_postfix(expr)
+            except ParseError:
+                # Fallback: parenthesized gadget command name, e.g. ([er8]+=er2, pop xr8)
+                if self.commands:
+                    self.pos = start_pos
+                    inner: List[Token] = []
+                    depth = 1
+                    while not self.at_end():
+                        t = self.peek()
+                        if t.type == "LPAREN":
+                            depth += 1
+                            inner.append(self.advance())
+                        elif t.type == "RPAREN":
+                            depth -= 1
+                            if depth == 0:
+                                self.advance()
+                                break
+                            inner.append(self.advance())
+                        else:
+                            inner.append(self.advance())
+                    if depth == 0:
+                        key = tokens_to_canonical_key(inner)
+                        if key in self.commands:
+                            node: ast.ASTNode = ast.Ident(line=tok.line, col=tok.col, name=key)
+                            return self._parse_postfix(node)
+                raise
 
         if tok.type == "LBRACKET":
             elts: List[ast.ASTNode] = []

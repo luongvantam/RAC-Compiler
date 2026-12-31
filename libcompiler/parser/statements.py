@@ -895,7 +895,7 @@ class Parser:
     def parse_expression_tokens(self, tokens: List[Token]) -> ast.ASTNode:
         if not tokens:
             raise self._error("Expected expression")
-        sub = _ExprParser(tokens, self.source_lines)
+        sub = _ExprParser(tokens, self.source_lines, commands=self.commands)
         node = sub.parse_expr(0)
         if not sub.at_end():
             bad = sub.peek()
